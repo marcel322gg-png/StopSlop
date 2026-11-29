@@ -78,6 +78,9 @@ public final class LocalContentInference {
     private static volatile boolean preparing;
     private static volatile Status status = Status.OFF;
     private static volatile String failureReason = "";
+    private static volatile String failureCode = "";
+    private static volatile long verificationBytes;
+    private static volatile long verificationTotalBytes;
     private static volatile String selectedModelKey = "";
     private static volatile String selectedModelRevision = "";
     private static volatile String serviceProcess = "not started";
@@ -296,7 +299,9 @@ public final class LocalContentInference {
                 + "; init_ms=" + initializationDurationMs
                 + "; inference_ms=" + lastInferenceDurationMs
                 + "; pss_kb=" + servicePssKb
-                + "; failure=" + safeDiagnostic(failureReason);
+                + "; verify_bytes=" + verificationBytes
+                + "; verify_total_bytes=" + verificationTotalBytes
+                + "; failure=" + safeFailureCode(failureCode);
     }
 
     public static void addStatusListener(StatusListener listener) {
@@ -510,7 +515,10 @@ public final class LocalContentInference {
             initializationDurationMs = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_INIT_MS, 0L));
             lastInferenceDurationMs = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_LAST_INFERENCE_MS, 0L));
             servicePssKb = Math.max(0, data.getInt(StopSlopAiProtocol.KEY_PSS_KB, 0));
+            verificationBytes = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_VERIFY_BYTES, 0L));
+            verificationTotalBytes = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_VERIFY_TOTAL_BYTES, 0L));
             failureReason = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_FAILURE, ""), 96);
+            failureCode = safeFailureCode(data.getString(StopSlopAiProtocol.KEY_FAILURE_CODE, ""));
             Status parsed = parseStatus(newStatus);
             if (parsed == Status.UNAVAILABLE || parsed == Status.NOT_INSTALLED
                     || parsed == Status.INSTALLED_NOT_SELECTED) {
@@ -587,6 +595,7 @@ public final class LocalContentInference {
         enabled = false;
         preparing = false;
         failureReason = boundedDiagnostic(reason, 96);
+        failureCode = "SERVICE_UNAVAILABLE";
         serviceStage = "service unavailable";
         CACHE.clear();
         CURRENT_REQUESTS.clear();
@@ -594,6 +603,10 @@ public final class LocalContentInference {
         setStatus(Status.UNAVAILABLE);
         unbindLocked();
         queueDeleteDrainLocked();
+    }
+
+    private static String safeFailureCode(String value) {
+        return value != null && value.matches("[A-Z0-9_]{1,48}") ? value : "NONE";
     }
 
     private static void unbindLocked() {

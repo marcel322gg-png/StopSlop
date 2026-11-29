@@ -18,6 +18,7 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -89,6 +90,11 @@ public final class StopSlopModelManager {
         public final boolean builtInVerified;
 
         private Model(JSONObject manifest, File folder, boolean verifyHashes) throws IOException {
+            this(manifest, folder, verifyHashes, null, null);
+        }
+
+        private Model(JSONObject manifest, File folder, boolean verifyHashes,
+                Verification verification, VerificationProgress progress) throws IOException {
             try {
                 id = required(manifest, "modelId");
                 version = required(manifest, "modelVersion");
@@ -104,14 +110,17 @@ public final class StopSlopModelManager {
                 long total = 0L;
                 boolean known = PROFILE_E5.equals(manifest.getString("engineProfile"));
                 for (int i = 0; i < files.length(); i++) {
+                    if (verification != null) verification.check();
                     JSONObject entry = files.getJSONObject(i);
                     String path = entry.getString("path");
                     long size = entry.getLong("sizeBytes");
                     String hash = entry.getString("sha256");
                     File file = child(folder, path);
-                    if (!file.isFile() || file.length() != size
-                            || (verifyHashes && !hash.equals(sha256(file)))) {
-                        throw new IOException("Installed model file failed verification: " + path);
+                    if (!file.isFile()) throw new ModelVerificationException("MODEL_FILE_MISSING", "A selected model file is missing");
+                    if (file.length() != size) throw new ModelVerificationException("MODEL_FILE_SIZE_MISMATCH", "A selected model file has an unexpected size");
+                    if (verifyHashes && !hash.equals(verification == null ? sha256(file)
+                            : sha256(file, verification, progress, path, i + 1, files.length(), size))) {
+                        throw new ModelVerificationException("MODEL_HASH_MISMATCH", "A selected model file failed SHA-256 verification");
                     }
                     if (Long.MAX_VALUE - total < size) throw new IOException("Model size overflow");
                     total += size;
@@ -135,6 +144,48 @@ public final class StopSlopModelManager {
         public File modelFile() { return new File(directory, "model/model.onnx"); }
         public File tokenizerFile() { return new File(directory, "tokenizer/tokenizer.onnx"); }
         public String key() { return id + "/" + version; }
+    }
+
+    public interface VerificationProgress {
+        void onProgress(String stage, long currentBytes, long totalBytes);
+    }
+
+    /** Cancellation closes the active file stream; a monotonic deadline bounds all verification work. */
+    public static final class Verification {
+        private final long deadlineMs;
+        private final AtomicBoolean cancelled = new AtomicBoolean();
+        private volatile Closeable active;
+        public Verification(long timeoutMs) {
+            deadlineMs = android.os.SystemClock.elapsedRealtime() + Math.max(1L, timeoutMs);
+        }
+        public void cancel() {
+            cancelled.set(true);
+            Closeable stream = active;
+            if (stream != null) try { stream.close(); } catch (IOException ignored) { }
+        }
+        private void attach(Closeable stream) throws IOException {
+            active = stream;
+            try {
+                check();
+            } catch (IOException cancelled) {
+                detach(stream);
+                try { stream.close(); } catch (IOException ignored) { }
+                throw cancelled;
+            }
+        }
+        private void detach(Closeable stream) { if (active == stream) active = null; }
+        private void check() throws IOException {
+            if (cancelled.get()) throw new ModelVerificationException("MODEL_VERIFY_CANCELLED", "Model verification was cancelled");
+            if (android.os.SystemClock.elapsedRealtime() >= deadlineMs) {
+                cancel();
+                throw new ModelVerificationException("MODEL_VERIFY_TIMEOUT", "Model verification exceeded its time limit");
+            }
+        }
+    }
+
+    public static final class ModelVerificationException extends IOException {
+        public final String code;
+        ModelVerificationException(String code, String message) { super(message); this.code = code; }
     }
 
     public interface Callback {
@@ -287,6 +338,48 @@ public final class StopSlopModelManager {
             return key.equals(model.key()) && revision.equalsIgnoreCase(model.revision) ? model : null;
         } catch (IOException unavailable) {
             return null;
+        }
+    }
+
+    public static Model verifiedModel(Context context, String key, String revision,
+            Verification verification, VerificationProgress progress) throws IOException {
+        if (context == null || key == null || revision == null
+                || !key.matches("[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,64}")
+                || !revision.matches("[A-Fa-f0-9]{40,64}")) {
+            throw new ModelVerificationException("MODEL_SELECTION_INVALID", "Selected model identity is invalid");
+        }
+        verification.check();
+        String[] parts = key.split("/", 2);
+        File folder = new File(new File(modelRoot(context), parts[0]), parts[1]);
+        File manifestFile = new File(folder, "manifest.json");
+        if (!manifestFile.isFile() || manifestFile.length() > 64 * 1024) {
+            throw new ModelVerificationException("MODEL_MANIFEST_UNAVAILABLE", "Selected model manifest is unavailable");
+        }
+        InputStream manifestInput = new FileInputStream(manifestFile);
+        try (InputStream input = manifestInput) {
+            verification.attach(input);
+            JSONObject manifest = readManifest(input);
+            verification.check();
+            try {
+                validateManifest(manifest);
+            } catch (IOException invalidManifest) {
+                throw new ModelVerificationException("MODEL_MANIFEST_INVALID", "Selected model manifest is invalid");
+            }
+            String manifestKey = required(manifest, "modelId") + "/" + required(manifest, "modelVersion");
+            String manifestRevision = required(manifest, "sourceRevision");
+            if (!key.equals(manifestKey) || !revision.equalsIgnoreCase(manifestRevision)) {
+                throw new ModelVerificationException("MODEL_REVISION_MISMATCH", "Selected model revision does not match its installed manifest");
+            }
+            Model model = new Model(manifest, folder, true, verification, progress);
+            verification.check();
+            return model;
+        } catch (ModelVerificationException known) {
+            throw known;
+        } catch (IOException failure) {
+            verification.check();
+            throw new ModelVerificationException("MODEL_VERIFY_IO", "Selected model could not be verified");
+        } finally {
+            verification.detach(manifestInput);
         }
     }
 
@@ -826,6 +919,37 @@ public final class StopSlopModelManager {
             return hex(digest.digest());
         } catch (java.security.GeneralSecurityException unavailable) {
             throw new IOException("SHA-256 is unavailable", unavailable);
+        }
+    }
+
+    private static String sha256(File file, Verification verification, VerificationProgress progress,
+            String path, int index, int count, long fileSize) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            InputStream input = new BufferedInputStream(new FileInputStream(file));
+            verification.attach(input);
+            long read = 0L;
+            long lastReport = 0L;
+            byte[] buffer = new byte[64 * 1024];
+            try (InputStream closeable = input) {
+                int length;
+                while ((length = closeable.read(buffer)) != -1) {
+                    verification.check();
+                    digest.update(buffer, 0, length);
+                    read += length;
+                    if (progress != null && (read - lastReport >= 2L * 1024L * 1024L || read == fileSize)) {
+                        lastReport = read;
+                        progress.onProgress("verifying file " + index + "/" + count + ": " + path,
+                                read, fileSize);
+                    }
+                }
+            } finally {
+                verification.detach(input);
+            }
+            verification.check();
+            return hex(digest.digest());
+        } catch (java.security.GeneralSecurityException unavailable) {
+            throw new ModelVerificationException("MODEL_SHA256_UNAVAILABLE", "SHA-256 verification is unavailable");
         }
     }
 

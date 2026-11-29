@@ -23,6 +23,7 @@ final class StopSlopAiProtocol {
     static final String KEY_RULES_VERSION = "rules_version";
     static final String KEY_STATUS = "status";
     static final String KEY_FAILURE = "failure";
+    static final String KEY_FAILURE_CODE = "failure_code";
     static final String KEY_PHASE = "phase";
     static final String KEY_MODEL = "model";
     static final String KEY_REVISION = "revision";
@@ -38,6 +39,8 @@ final class StopSlopAiProtocol {
     static final String KEY_INIT_MS = "init_ms";
     static final String KEY_LAST_INFERENCE_MS = "last_inference_ms";
     static final String KEY_PSS_KB = "pss_kb";
+    static final String KEY_VERIFY_BYTES = "verify_bytes";
+    static final String KEY_VERIFY_TOTAL_BYTES = "verify_total_bytes";
 
     private StopSlopAiProtocol() { }
 }

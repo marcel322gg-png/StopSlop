@@ -25,6 +25,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * ONNX lives only in the manifest-declared :stopslop_ai process. All inbound IPC is queued on
@@ -46,6 +50,7 @@ public final class StopSlopAiService extends Service {
     private static final String KEY_TOPICS = StopSlopAiProtocol.KEY_TOPICS;
     private static final String KEY_STATUS = StopSlopAiProtocol.KEY_STATUS;
     private static final String KEY_FAILURE = StopSlopAiProtocol.KEY_FAILURE;
+    private static final String KEY_FAILURE_CODE = StopSlopAiProtocol.KEY_FAILURE_CODE;
     private static final String KEY_PHASE = StopSlopAiProtocol.KEY_PHASE;
     private static final String KEY_MODEL = StopSlopAiProtocol.KEY_MODEL;
     private static final String KEY_REVISION = StopSlopAiProtocol.KEY_REVISION;
@@ -61,20 +66,36 @@ public final class StopSlopAiService extends Service {
     private static final String KEY_INIT_MS = StopSlopAiProtocol.KEY_INIT_MS;
     private static final String KEY_LAST_INFERENCE_MS = StopSlopAiProtocol.KEY_LAST_INFERENCE_MS;
     private static final String KEY_PSS_KB = StopSlopAiProtocol.KEY_PSS_KB;
+    private static final String KEY_VERIFY_BYTES = StopSlopAiProtocol.KEY_VERIFY_BYTES;
+    private static final String KEY_VERIFY_TOTAL_BYTES = StopSlopAiProtocol.KEY_VERIFY_TOTAL_BYTES;
 
     private static final int MAX_TEXT_CHARS = 2048;
     private static final int MAX_TOPICS = 16;
     private static final int MAX_TOPIC_CHARS = 128;
     private static final int MAX_ACCEPTED_REQUESTS = 8;
     private static final String ORT_VERSION = "1.20.0";
+    private static final long VERIFY_TIMEOUT_MS = 45_000L;
 
     private HandlerThread worker;
+    private Handler workerHandler;
     private Messenger messenger;
+    private ThreadPoolExecutor verificationExecutor;
+    private Future<?> verificationFuture;
+    private StopSlopModelManager.Verification verification;
+    private Runnable verificationTimeout;
+    private long initializationGeneration;
+    private long initializationStartedMs;
+    private String verifyingModelKey = "";
+    private String verifyingRevision = "";
+    private volatile long verificationBytes;
+    private volatile long verificationTotalBytes;
+    private Messenger initializationReply;
     private volatile OnnxE5SemanticProvider provider;
     private volatile String modelKey = "";
     private volatile String modelRevision = "";
     private volatile String status = "OFF";
     private volatile String failure = "";
+    private volatile String failureCode = "";
     private volatile String stage = "idle";
     private volatile boolean semanticEnabled;
     private volatile long initDurationMs;
@@ -85,7 +106,14 @@ public final class StopSlopAiService extends Service {
         super.onCreate();
         worker = new HandlerThread("StopSlop-isolated-inference", Process.THREAD_PRIORITY_BACKGROUND);
         worker.start();
+        workerHandler = new Handler(worker.getLooper());
         messenger = new Messenger(new Handler(worker.getLooper(), this::handleMessage));
+        verificationExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), task -> {
+                    Thread thread = new Thread(task, "StopSlop-model-verification");
+                    thread.setPriority(Thread.MIN_PRIORITY);
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
     }
 
     @Override public IBinder onBind(Intent intent) { return messenger.getBinder(); }
@@ -101,6 +129,7 @@ public final class StopSlopAiService extends Service {
             case MSG_SET_ENABLED:
                 semanticEnabled = message.arg1 != 0 && provider != null && provider.isReady();
                 failure = semanticEnabled ? "" : failure;
+                failureCode = semanticEnabled ? "" : failureCode;
                 status = semanticEnabled ? "READY" : provider == null ? "OFF" : "READY";
                 stage = semanticEnabled ? "active" : "prepared";
                 sendStatus(message.replyTo);
@@ -118,47 +147,98 @@ public final class StopSlopAiService extends Service {
 
     private void initialize(boolean enableAfterReady, String requestedKey,
             String requestedRevision, Messenger replyTo) {
+        cancelVerification();
+        final long generation = ++initializationGeneration;
+        initializationStartedMs = android.os.SystemClock.elapsedRealtime();
         semanticEnabled = false;
         failure = "";
+        failureCode = "";
         status = "LOADING";
-        stage = "verifying selected package";
+        stage = "verifying selected manifest";
+        verifyingModelKey = requestedKey == null ? "" : requestedKey;
+        verifyingRevision = requestedRevision == null ? "" : requestedRevision;
+        verificationBytes = 0L;
+        verificationTotalBytes = 0L;
+        initializationReply = replyTo;
+        initDurationMs = 0L;
         sendStatus(replyTo);
-        long started = android.os.SystemClock.elapsedRealtime();
+        String expectedProcess = getPackageName() + ":stopslop_ai";
+        if (!expectedProcess.equals(processName())) {
+            finishVerificationFailure(generation, "AI_PROCESS_BOUNDARY_INVALID",
+                    "Isolated AI process is not available", "process boundary verification", "UNAVAILABLE");
+            return;
+        }
+        if (requestedKey == null || requestedKey.isEmpty()) {
+            String noSelection = StopSlopModelManager.installed(this).isEmpty()
+                    ? "MODEL_NOT_INSTALLED" : "MODEL_NOT_SELECTED";
+            finishVerificationFailure(generation, noSelection,
+                    noSelection.equals("MODEL_NOT_SELECTED") ? "No model is selected" : "No compatible model is installed",
+                    "model selection", noSelection.equals("MODEL_NOT_SELECTED") ? "INSTALLED_NOT_SELECTED" : "NOT_INSTALLED");
+            return;
+        }
+        verification = new StopSlopModelManager.Verification(VERIFY_TIMEOUT_MS);
+        final StopSlopModelManager.Verification token = verification;
+        verificationTimeout = () -> {
+            if (generation != initializationGeneration || !"LOADING".equals(status)) return;
+            token.cancel();
+            if (verificationFuture != null) verificationFuture.cancel(true);
+            finishVerificationFailure(generation, "MODEL_VERIFY_TIMEOUT",
+                    "Model verification exceeded its time limit", "model verification timed out", "UNAVAILABLE");
+        };
+        workerHandler.postDelayed(verificationTimeout, VERIFY_TIMEOUT_MS);
+        try {
+            verificationFuture = verificationExecutor.submit(() -> {
+                StopSlopModelManager.Model model = null;
+                Exception problem = null;
+                try {
+                    model = StopSlopModelManager.verifiedModel(this, requestedKey, requestedRevision,
+                            token, (progress, current, total) -> workerHandler.post(() -> {
+                                if (generation != initializationGeneration || token != verification) return;
+                                stage = progress;
+                                verificationBytes = current;
+                                verificationTotalBytes = total;
+                                sendStatus(initializationReply);
+                            }));
+                } catch (Exception failure) { problem = failure; }
+                final StopSlopModelManager.Model verified = model;
+                final Exception error = problem;
+                workerHandler.post(() -> onVerificationComplete(generation, enableAfterReady, verified, error));
+            });
+        } catch (RuntimeException rejected) {
+            finishVerificationFailure(generation, "MODEL_VERIFY_BUSY",
+                    "Model verifier is unavailable", "model verification", "UNAVAILABLE");
+        }
+    }
+
+    private void onVerificationComplete(long generation, boolean enableAfterReady,
+            StopSlopModelManager.Model model, Exception error) {
+        if (generation != initializationGeneration || !"LOADING".equals(status)) return;
+        clearVerificationDeadline();
+        verification = null;
+        verificationFuture = null;
+        if (error != null || model == null) {
+            String code = error instanceof StopSlopModelManager.ModelVerificationException
+                    ? ((StopSlopModelManager.ModelVerificationException) error).code : "MODEL_VERIFY_FAILED";
+            String message = error == null ? "Selected model could not be verified"
+                    : error.getMessage();
+            finishVerificationFailure(generation, code, message == null ? "Selected model could not be verified" : message,
+                    "model verification failed", "UNAVAILABLE");
+            return;
+        }
+        verifyingModelKey = "";
+        verifyingRevision = "";
+        if (provider != null && provider.isReady() && model.key().equals(modelKey)
+                && model.revision.equals(modelRevision)) {
+            semanticEnabled = enableAfterReady;
+            status = "READY";
+            stage = enableAfterReady ? "active" : "prepared";
+            finishInitialization();
+            return;
+        }
+        closeProvider();
+        stage = "creating ONNX sessions and validating embedding shape";
         OnnxE5SemanticProvider candidate = null;
         try {
-            String expectedProcess = getPackageName() + ":stopslop_ai";
-            if (!expectedProcess.equals(processName())) {
-                failure = "AI unavailable: isolated process is not supported by this patch target";
-                status = "UNAVAILABLE";
-                stage = "process-boundary verification";
-                return;
-            }
-            StopSlopModelManager.Model model = StopSlopModelManager.verifiedModel(
-                    this, requestedKey, requestedRevision);
-            if (model == null) {
-                closeProvider();
-                boolean noSelection = requestedKey == null || requestedKey.isEmpty();
-                if (noSelection && !StopSlopModelManager.installed(this).isEmpty()) {
-                    failure = "No model is selected";
-                    status = "INSTALLED_NOT_SELECTED";
-                } else {
-                    failure = noSelection ? "No compatible model is installed"
-                            : "Selected model files are missing or invalid";
-                    status = noSelection ? "NOT_INSTALLED" : "UNAVAILABLE";
-                }
-                stage = "model verification";
-                return;
-            }
-            if (provider != null && provider.isReady() && model.key().equals(modelKey)
-                    && model.revision.equals(modelRevision)) {
-                semanticEnabled = enableAfterReady;
-                status = "READY";
-                stage = enableAfterReady ? "active" : "prepared";
-                return;
-            }
-
-            closeProvider();
-            stage = "creating ONNX sessions and validating embedding shape";
             candidate = new OnnxE5SemanticProvider(model);
             candidate.initialize();
             if (!candidate.isReady()) throw new IOException("Embedding probe did not complete");
@@ -170,20 +250,57 @@ public final class StopSlopAiService extends Service {
             status = "READY";
             stage = enableAfterReady ? "active" : "prepared";
             failure = "";
+            failureCode = "";
         } catch (OutOfMemoryError lowMemory) {
             failure = "Low memory while creating ONNX sessions";
+            failureCode = "ONNX_LOW_MEMORY";
             status = "UNAVAILABLE";
             stage = "model initialization";
             closeCandidate(candidate);
         } catch (Exception | LinkageError unavailable) {
             failure = failureCategory(unavailable);
+            failureCode = "ONNX_INITIALIZATION_FAILED";
             status = "UNAVAILABLE";
             stage = "model initialization";
             closeCandidate(candidate);
-        } finally {
-            initDurationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - started);
-            sendStatus(replyTo);
         }
+        finishInitialization();
+    }
+
+    private void finishVerificationFailure(long generation, String code, String message,
+            String failureStage, String failureStatus) {
+        if (generation != initializationGeneration) return;
+        clearVerificationDeadline();
+        verification = null;
+        verificationFuture = null;
+        semanticEnabled = false;
+        failureCode = code == null ? "MODEL_VERIFY_FAILED" : code;
+        failure = message == null ? "Selected model could not be verified" : message;
+        status = failureStatus;
+        stage = failureStage;
+        verifyingModelKey = "";
+        verifyingRevision = "";
+        closeProvider();
+        finishInitialization();
+    }
+
+    private void finishInitialization() {
+        initDurationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - initializationStartedMs);
+        sendStatus(initializationReply);
+        initializationReply = null;
+    }
+
+    private void clearVerificationDeadline() {
+        if (verificationTimeout != null && workerHandler != null) workerHandler.removeCallbacks(verificationTimeout);
+        verificationTimeout = null;
+    }
+
+    private void cancelVerification() {
+        clearVerificationDeadline();
+        if (verification != null) verification.cancel();
+        if (verificationFuture != null) verificationFuture.cancel(true);
+        verification = null;
+        verificationFuture = null;
     }
 
     private void classify(Message message) {
@@ -276,9 +393,10 @@ public final class StopSlopAiService extends Service {
         Bundle state = new Bundle();
         state.putString(KEY_STATUS, status);
         state.putString(KEY_FAILURE, failure);
+        state.putString(KEY_FAILURE_CODE, failureCode);
         state.putString(KEY_PHASE, stage);
-        state.putString(KEY_MODEL, modelKey);
-        state.putString(KEY_REVISION, modelRevision);
+        state.putString(KEY_MODEL, verifyingModelKey.isEmpty() ? modelKey : verifyingModelKey);
+        state.putString(KEY_REVISION, verifyingRevision.isEmpty() ? modelRevision : verifyingRevision);
         state.putLong(KEY_INIT_MS, initDurationMs);
         state.putLong(KEY_LAST_INFERENCE_MS, lastInferenceDurationMs);
         state.putString(KEY_PROCESS, processName());
@@ -289,15 +407,23 @@ public final class StopSlopAiService extends Service {
         Debug.MemoryInfo memory = new Debug.MemoryInfo();
         Debug.getMemoryInfo(memory);
         state.putInt(KEY_PSS_KB, memory.getTotalPss());
+        state.putLong(KEY_VERIFY_BYTES, verificationBytes);
+        state.putLong(KEY_VERIFY_TOTAL_BYTES, verificationTotalBytes);
         update.setData(state);
         try { target.send(update); } catch (RemoteException ignored) { }
     }
 
     private void shutdown(Messenger target) {
+        initializationGeneration++;
+        cancelVerification();
+        verifyingModelKey = "";
+        verifyingRevision = "";
+        initializationReply = null;
         semanticEnabled = false;
         closeProvider();
         status = "OFF";
         failure = "";
+        failureCode = "";
         stage = "stopped";
         if (target != null) {
             try { target.send(Message.obtain(null, MSG_SHUTDOWN_ACK)); } catch (RemoteException ignored) { }
@@ -339,8 +465,11 @@ public final class StopSlopAiService extends Service {
     }
 
     @Override public void onDestroy() {
+        initializationGeneration++;
+        cancelVerification();
         semanticEnabled = false;
         closeProvider();
+        if (verificationExecutor != null) verificationExecutor.shutdownNow();
         if (worker != null) worker.quitSafely();
         super.onDestroy();
     }
