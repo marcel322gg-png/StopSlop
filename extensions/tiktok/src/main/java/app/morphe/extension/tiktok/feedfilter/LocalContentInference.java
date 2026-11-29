@@ -185,10 +185,12 @@ public final class LocalContentInference {
                 Status unselected = activeKey.isEmpty()
                         ? statusWithoutSelection(context) : Status.UNAVAILABLE;
                 failureReason = failureForUnselected(unselected);
+                failureCode = unselected == Status.NOT_INSTALLED ? "MODEL_NOT_INSTALLED" : "MODEL_NOT_SELECTED";
                 setStatus(unselected);
                 return;
             }
             failureReason = "";
+            failureCode = "";
             setStatus(Status.STARTING);
             bindLocked(context);
         }
@@ -208,6 +210,7 @@ public final class LocalContentInference {
                 Status unselected = activeKey.isEmpty()
                         ? statusWithoutSelection(context) : Status.UNAVAILABLE;
                 failureReason = failureForUnselected(unselected);
+                failureCode = unselected == Status.NOT_INSTALLED ? "MODEL_NOT_INSTALLED" : "MODEL_NOT_SELECTED";
                 setStatus(unselected);
                 return;
             }
@@ -217,6 +220,7 @@ public final class LocalContentInference {
             CURRENT_REQUESTS.clear();
             clearPendingLocked();
             failureReason = "";
+            failureCode = "";
             setStatus(Status.STARTING);
             if (remote != null) sendEnabledLocked(true);
             else bindLocked(context);
@@ -236,6 +240,7 @@ public final class LocalContentInference {
             CURRENT_REQUESTS.clear();
             clearPendingLocked();
             failureReason = "";
+            failureCode = "";
             setStatus(Status.OFF);
             shutdownRemoteLocked();
         }
@@ -255,9 +260,11 @@ public final class LocalContentInference {
             CURRENT_REQUESTS.clear();
             clearPendingLocked();
             failureReason = "";
+            failureCode = "";
             Status next = activeKey.isEmpty() ? statusWithoutSelection(context)
                     : selected == null ? Status.UNAVAILABLE : Status.OFF;
             failureReason = failureForUnselected(next);
+            failureCode = activeKey.isEmpty() ? "MODEL_NOT_SELECTED" : selected == null ? "MODEL_SELECTION_INVALID" : "";
             setStatus(next);
             shutdownRemoteLocked();
         }
@@ -266,6 +273,7 @@ public final class LocalContentInference {
     public static void retryInitialization() {
         synchronized (LOCK) {
             failureReason = "";
+            failureCode = "";
             if (enabled) {
                 preparing = false;
                 setStatus(Status.STARTING);

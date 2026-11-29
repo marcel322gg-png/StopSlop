@@ -369,6 +369,7 @@ public final class StopSlopAiService extends Service {
         semanticEnabled = false;
         status = "UNAVAILABLE";
         failure = reason;
+        failureCode = "ONNX_INFERENCE_FAILED";
         stage = "inference";
         closeProvider();
         sendStatus(replyTo);
