@@ -24,6 +24,7 @@ import com.ss.android.ugc.aweme.feed.model.Aweme;
 
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.tiktok.blockauthor.Reflect;
+import app.morphe.extension.tiktok.settings.Settings;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -52,7 +53,8 @@ public final class LocalContentInference {
     private static final int MAX_TOPIC_CHARS = 128;
     private static final int MAX_CACHE_ENTRIES = 128;
     private static final int MAX_PENDING = 8;
-    private static final long SERVICE_TIMEOUT_MS = 60_000L;
+    private static final long ACTIVATION_TIMEOUT_MS = 90_000L;
+    private static final long SHUTDOWN_ACK_TIMEOUT_MS = 2_000L;
     private static final long REQUEST_TIMEOUT_MS = 20_000L;
     private static final String SERVICE_CLASS =
             "app.morphe.extension.tiktok.feedfilter.StopSlopAiService";
@@ -81,6 +83,8 @@ public final class LocalContentInference {
     private static volatile String failureCode = "";
     private static volatile long verificationBytes;
     private static volatile long verificationTotalBytes;
+    private static volatile long verificationPackageBytes;
+    private static volatile long verificationPackageTotalBytes;
     private static volatile String selectedModelKey = "";
     private static volatile String selectedModelRevision = "";
     private static volatile String serviceProcess = "not started";
@@ -95,16 +99,21 @@ public final class LocalContentInference {
     private static volatile long serviceStartupDurationMs;
     private static volatile long initializationDurationMs;
     private static volatile long lastInferenceDurationMs;
+    private static long nextActivationId;
+    private static long activeActivationId;
+    private static long shutdownGeneration;
+    private static long pendingShutdownId = -1L;
     private static String currentRulesVersion = "";
     private static int currentThresholdBits;
     private static long configurationGeneration;
-    private static long connectionGeneration;
     private static long bindStartedAtMs;
     private static boolean binding;
     private static boolean bound;
     private static boolean shutdownPending;
     private static boolean requestAfterShutdown;
     private static boolean deleteDrainQueued;
+    private static Runnable activationTimeout;
+    private static Runnable shutdownAckTimeout;
     private static Messenger remote;
     private static IBinder remoteBinder;
     private static IBinder.DeathRecipient deathRecipient;
@@ -117,6 +126,14 @@ public final class LocalContentInference {
     private static final ServiceConnection CONNECTION = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             synchronized (LOCK) {
+                if (!binding || !Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                        || !Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()) {
+                    Context context = Utils.getContext();
+                    if (context != null) try { context.unbindService(this); } catch (RuntimeException ignored) { }
+                    binding = false;
+                    bound = false;
+                    return;
+                }
                 if (bindStartedAtMs > 0L) {
                     serviceStartupDurationMs = Math.max(0L,
                             android.os.SystemClock.elapsedRealtime() - bindStartedAtMs);
@@ -169,6 +186,10 @@ public final class LocalContentInference {
 
     /** Called only by the explicit settings action; never binds from feed evaluation. */
     public static void prepareSelectedModel() {
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+            setEnabled(false);
+            return;
+        }
         Context context = Utils.getContext();
         StopSlopModelManager.Model selected = StopSlopModelManager.selectedModel(context);
         String activeKey = safeActiveKey(context);
@@ -183,21 +204,26 @@ public final class LocalContentInference {
             if (selected == null) {
                 preparing = false;
                 Status unselected = activeKey.isEmpty()
-                        ? statusWithoutSelection(context) : Status.UNAVAILABLE;
+                        ? statusWithoutSelection(context) : Status.FAILED_VERIFY;
                 failureReason = failureForUnselected(unselected);
-                failureCode = unselected == Status.NOT_INSTALLED ? "MODEL_NOT_INSTALLED" : "MODEL_NOT_SELECTED";
+                failureCode = unselected.name();
                 setStatus(unselected);
                 return;
             }
             failureReason = "";
             failureCode = "";
-            setStatus(Status.STARTING);
+            setStatus(Status.STARTING_SERVICE);
             bindLocked(context);
         }
     }
 
     /** Called only after the user turns the semantic switch on with an isolated provider ready. */
     public static void activateForFiltering() {
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                || !Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()) {
+            setEnabled(false);
+            return;
+        }
         Context context = Utils.getContext();
         StopSlopModelManager.Model selected = StopSlopModelManager.selectedModel(context);
         String activeKey = safeActiveKey(context);
@@ -208,21 +234,25 @@ public final class LocalContentInference {
                 enabled = false;
                 preparing = false;
                 Status unselected = activeKey.isEmpty()
-                        ? statusWithoutSelection(context) : Status.UNAVAILABLE;
+                        ? statusWithoutSelection(context) : Status.FAILED_VERIFY;
                 failureReason = failureForUnselected(unselected);
-                failureCode = unselected == Status.NOT_INSTALLED ? "MODEL_NOT_INSTALLED" : "MODEL_NOT_SELECTED";
+                failureCode = unselected.name();
                 setStatus(unselected);
                 return;
             }
             preparing = false;
             enabled = true;
+            boolean retryFailedService = isFailureState(status);
             CACHE.clear();
             CURRENT_REQUESTS.clear();
             clearPendingLocked();
             failureReason = "";
             failureCode = "";
-            setStatus(Status.STARTING);
-            if (remote != null) sendEnabledLocked(true);
+            setStatus(Status.STARTING_SERVICE);
+            if (remote != null) {
+                if (retryFailedService) sendInitializeLocked();
+                else sendEnabledLocked(true);
+            }
             else bindLocked(context);
         }
     }
@@ -246,6 +276,21 @@ public final class LocalContentInference {
         }
     }
 
+    /** Changes only runtime eligibility; saved semantic preference remains independent. */
+    public static void onMasterSwitchChanged(boolean masterEnabled) {
+        if (!masterEnabled) {
+            setEnabled(false);
+        } else if (Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()) {
+            activateForFiltering();
+        } else {
+            synchronized (LOCK) {
+                enabled = false;
+                preparing = false;
+                setStatus(Status.OFF);
+            }
+        }
+    }
+
     /** Model selection is not activation; close any old remote session without starting another. */
     public static void onModelChanged() {
         Context context = Utils.getContext();
@@ -262,7 +307,7 @@ public final class LocalContentInference {
             failureReason = "";
             failureCode = "";
             Status next = activeKey.isEmpty() ? statusWithoutSelection(context)
-                    : selected == null ? Status.UNAVAILABLE : Status.OFF;
+                    : selected == null ? Status.FAILED_VERIFY : Status.OFF;
             failureReason = failureForUnselected(next);
             failureCode = activeKey.isEmpty() ? "MODEL_NOT_SELECTED" : selected == null ? "MODEL_SELECTION_INVALID" : "";
             setStatus(next);
@@ -271,12 +316,20 @@ public final class LocalContentInference {
     }
 
     public static void retryInitialization() {
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+            setEnabled(false);
+            return;
+        }
+        if (Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()) {
+            activateForFiltering();
+            return;
+        }
         synchronized (LOCK) {
             failureReason = "";
             failureCode = "";
             if (enabled) {
                 preparing = false;
-                setStatus(Status.STARTING);
+                setStatus(Status.STARTING_SERVICE);
                 if (remote != null) sendInitializeLocked();
                 else bindLocked(Utils.getContext());
                 return;
@@ -307,8 +360,10 @@ public final class LocalContentInference {
                 + "; init_ms=" + initializationDurationMs
                 + "; inference_ms=" + lastInferenceDurationMs
                 + "; pss_kb=" + servicePssKb
-                + "; verify_bytes=" + verificationBytes
-                + "; verify_total_bytes=" + verificationTotalBytes
+                + "; verify_file_bytes=" + verificationBytes
+                + "; verify_file_total_bytes=" + verificationTotalBytes
+                + "; verify_package_bytes=" + verificationPackageBytes
+                + "; verify_package_total_bytes=" + verificationPackageTotalBytes
                 + "; failure=" + safeFailureCode(failureCode);
     }
 
@@ -335,6 +390,7 @@ public final class LocalContentInference {
     public static FilterDecision request(Features features, List<String> topics,
             String rulesVersion, float threshold, CompletionListener completion) {
         if (features == null || topics == null || topics.isEmpty() || completion == null || !enabled
+                || !aiFeatureAllowed()
                 || status != Status.READY || remote == null) return FilterDecision.unknown();
         List<String> bounded = boundedTopics(topics);
         if (bounded.isEmpty() || Float.isNaN(threshold) || Float.isInfinite(threshold)
@@ -344,7 +400,8 @@ public final class LocalContentInference {
                 + (rulesVersion == null ? "" : rulesVersion) + ':'
                 + Float.floatToIntBits(threshold) + ':' + selectedModelKey + '@' + selectedModelRevision;
         synchronized (LOCK) {
-            if (!enabled || status != Status.READY || remote == null) return FilterDecision.unknown();
+            if (!enabled || !aiFeatureAllowed()
+                    || status != Status.READY || remote == null) return FilterDecision.unknown();
             CURRENT_REQUESTS.remember(features.videoId, key);
             ClassificationResult cached = CACHE.get(key);
             if (cached != null && CURRENT_REQUESTS.isCurrent(features.videoId, key)) {
@@ -420,8 +477,8 @@ public final class LocalContentInference {
             else sendInitializeLocked();
             return;
         }
-        if (binding || bound || status == Status.UNAVAILABLE) return;
-        long generation = ++connectionGeneration;
+        if (binding || bound || isFailureState(status)) return;
+        startActivationDeadlineLocked();
         Intent intent = new Intent().setClassName(context.getPackageName(), SERVICE_CLASS);
         binding = true;
         bindStartedAtMs = android.os.SystemClock.elapsedRealtime();
@@ -432,15 +489,7 @@ public final class LocalContentInference {
                 failLocked("AI unavailable: isolated process is not supported by this patch target");
                 return;
             }
-            setStatus(Status.STARTING);
-            MAIN.postDelayed(() -> {
-                synchronized (LOCK) {
-                    if (generation == connectionGeneration
-                            && (status == Status.STARTING || status == Status.LOADING)) {
-                        failLocked("Isolated AI service did not respond; tap Retry initialization");
-                    }
-                }
-            }, SERVICE_TIMEOUT_MS);
+            setStatus(Status.STARTING_SERVICE);
         } catch (RuntimeException unavailable) {
             binding = false;
             bindStartedAtMs = 0L;
@@ -458,15 +507,58 @@ public final class LocalContentInference {
             shutdownRemoteLocked();
             return;
         }
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+            enabled = false;
+            preparing = false;
+            setStatus(Status.OFF);
+            shutdownRemoteLocked();
+            return;
+        }
+        if (activationTimeout == null) startActivationDeadlineLocked();
         Message initialize = Message.obtain(null, StopSlopAiProtocol.MSG_INITIALIZE,
                 enabled ? 1 : 0, 0);
         Bundle selection = new Bundle();
         selection.putString(StopSlopAiProtocol.KEY_SELECTED_MODEL, selectedModelKey);
         selection.putString(StopSlopAiProtocol.KEY_SELECTED_REVISION, selectedModelRevision);
+        selection.putLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, activeActivationId);
         initialize.setData(selection);
         initialize.replyTo = CLIENT;
+        setStatus(Status.VERIFYING_PACKAGE);
         sendLocked(initialize);
-        setStatus(Status.LOADING);
+    }
+
+    private static void startActivationDeadlineLocked() {
+        if (activationTimeout != null) MAIN.removeCallbacks(activationTimeout);
+        long activationId = ++nextActivationId;
+        activeActivationId = activationId;
+        activationTimeout = () -> {
+            synchronized (LOCK) {
+                if (activationId == activeActivationId && isActivationInProgress(status)) {
+                    failLocked("AI activation exceeded 90 seconds", Status.FAILED_TIMEOUT, true);
+                }
+            }
+        };
+        MAIN.postDelayed(activationTimeout, ACTIVATION_TIMEOUT_MS);
+    }
+
+    private static boolean isActivationInProgress(Status value) {
+        return value == Status.STARTING_SERVICE || value == Status.VERIFYING_PACKAGE
+                || value == Status.VERIFICATION_COMPLETE
+                || value == Status.CREATING_ONNX_SESSIONS || value == Status.RUNNING_PROBE;
+    }
+
+    private static boolean isFailureState(Status value) {
+        return value == Status.FAILED_VERIFY || value == Status.FAILED_INITIALIZATION
+                || value == Status.FAILED_TIMEOUT || value == Status.SERVICE_UNAVAILABLE;
+    }
+
+    private static boolean aiFeatureAllowed() {
+        try {
+            return Settings.STOP_SLOP_AI_ENABLED.get()
+                    && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.get();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
     }
 
     private static void sendEnabledLocked(boolean value) {
@@ -487,10 +579,17 @@ public final class LocalContentInference {
         if (remote != null) {
             if (shutdownPending) return;
             shutdownPending = true;
+            pendingShutdownId = activeActivationId;
             Message shutdown = Message.obtain(null, StopSlopAiProtocol.MSG_SHUTDOWN);
+            Bundle data = new Bundle();
+            data.putLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, pendingShutdownId);
+            shutdown.setData(data);
             shutdown.replyTo = CLIENT;
             sendLocked(shutdown);
-        } else if (!binding && !bound) {
+            armShutdownAckTimeoutLocked();
+        } else if (binding || bound) {
+            unbindLocked();
+        } else {
             queueDeleteDrainLocked();
         }
     }
@@ -505,7 +604,11 @@ public final class LocalContentInference {
     private static void handleServiceMessage(Message message) {
         if (message.what == StopSlopAiProtocol.MSG_STATUS) {
             Bundle data = message.getData();
-            String newStatus = data.getString(StopSlopAiProtocol.KEY_STATUS, "UNAVAILABLE");
+            String newStatus = data.getString(StopSlopAiProtocol.KEY_STATUS, "SERVICE_UNAVAILABLE");
+            if (data.getLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, -1L) != activeActivationId) return;
+            if (shutdownPending && Status.OFF.name().equals(newStatus)
+                    && (requestAfterShutdown || status == Status.FAILED_TIMEOUT)) return;
+            if (status == Status.FAILED_TIMEOUT && Status.OFF.name().equals(newStatus)) return;
             String reportedModel = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_MODEL, ""), 128);
             String reportedRevision = boundedDiagnostic(
                     data.getString(StopSlopAiProtocol.KEY_REVISION, ""), 96);
@@ -523,14 +626,19 @@ public final class LocalContentInference {
             initializationDurationMs = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_INIT_MS, 0L));
             lastInferenceDurationMs = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_LAST_INFERENCE_MS, 0L));
             servicePssKb = Math.max(0, data.getInt(StopSlopAiProtocol.KEY_PSS_KB, 0));
-            verificationBytes = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_VERIFY_BYTES, 0L));
-            verificationTotalBytes = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_VERIFY_TOTAL_BYTES, 0L));
+            verificationBytes = Math.max(0L, data.getLong(StopSlopAiProtocol.KEY_VERIFY_FILE_BYTES, 0L));
+            verificationTotalBytes = Math.max(0L,
+                    data.getLong(StopSlopAiProtocol.KEY_VERIFY_FILE_TOTAL_BYTES, 0L));
+            verificationPackageBytes = Math.max(0L,
+                    data.getLong(StopSlopAiProtocol.KEY_VERIFY_PACKAGE_BYTES, 0L));
+            verificationPackageTotalBytes = Math.max(0L,
+                    data.getLong(StopSlopAiProtocol.KEY_VERIFY_PACKAGE_TOTAL_BYTES, 0L));
             failureReason = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_FAILURE, ""), 96);
             failureCode = safeFailureCode(data.getString(StopSlopAiProtocol.KEY_FAILURE_CODE, ""));
             Status parsed = parseStatus(newStatus);
-            if (parsed == Status.UNAVAILABLE || parsed == Status.NOT_INSTALLED
-                    || parsed == Status.INSTALLED_NOT_SELECTED) {
+            if (isFailureState(parsed) || parsed == Status.NO_MODEL_SELECTED || parsed == Status.OFF) {
                 enabled = false;
+                preparing = false;
                 clearPending();
             }
             setStatus(parsed);
@@ -570,14 +678,26 @@ public final class LocalContentInference {
         }
         if (message.what == StopSlopAiProtocol.MSG_SHUTDOWN_ACK) {
             synchronized (LOCK) {
+                if (message.getData().getLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, -1L)
+                        != pendingShutdownId) return;
                 shutdownPending = false;
+                pendingShutdownId = -1L;
+                if (shutdownAckTimeout != null) MAIN.removeCallbacks(shutdownAckTimeout);
+                shutdownAckTimeout = null;
+                shutdownGeneration++;
+                if (status == Status.FAILED_TIMEOUT) {
+                    requestAfterShutdown = false;
+                    unbindLocked();
+                    queueDeleteDrainLocked();
+                    return;
+                }
                 if (requestAfterShutdown && (enabled || preparing)) {
                     requestAfterShutdown = false;
                     sendInitializeLocked();
                 } else {
                     requestAfterShutdown = false;
-                    setStatus(selectedModelKey.isEmpty()
-                            ? statusWithoutSelection(Utils.getContext()) : Status.OFF);
+                    setStatus(!Settings.STOP_SLOP_AI_ENABLED.savedValue() || !selectedModelKey.isEmpty()
+                            ? Status.OFF : statusWithoutSelection(Utils.getContext()));
                     unbindLocked();
                     queueDeleteDrainLocked();
                 }
@@ -595,22 +715,69 @@ public final class LocalContentInference {
 
     private static void serviceDied(String reason) {
         synchronized (LOCK) {
+            if (status == Status.FAILED_TIMEOUT) {
+                unbindLocked();
+                return;
+            }
             failLocked(reason);
         }
     }
 
     private static void failLocked(String reason) {
+        failLocked(reason, Status.SERVICE_UNAVAILABLE, false);
+    }
+
+    private static void failLocked(String reason, Status failedStatus, boolean requestShutdown) {
+        long shutdownActivationId = activeActivationId;
         enabled = false;
         preparing = false;
         failureReason = boundedDiagnostic(reason, 96);
-        failureCode = "SERVICE_UNAVAILABLE";
-        serviceStage = "service unavailable";
+        failureCode = failedStatus.name();
+        serviceStage = boundedDiagnostic(reason, 96);
         CACHE.clear();
         CURRENT_REQUESTS.clear();
         clearPendingLocked();
-        setStatus(Status.UNAVAILABLE);
-        unbindLocked();
+        if (failedStatus == Status.FAILED_TIMEOUT) activeActivationId = ++nextActivationId;
+        shutdownPending = requestShutdown && remote != null;
+        pendingShutdownId = shutdownPending ? shutdownActivationId : -1L;
+        requestAfterShutdown = false;
+        setStatus(failedStatus);
+        if (shutdownPending) {
+            Message shutdown = Message.obtain(null, StopSlopAiProtocol.MSG_SHUTDOWN);
+            Bundle data = new Bundle();
+            data.putLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, pendingShutdownId);
+            shutdown.setData(data);
+            shutdown.replyTo = CLIENT;
+            try { remote.send(shutdown); } catch (RemoteException ignored) { }
+            armShutdownAckTimeoutLocked();
+        } else {
+            unbindLocked();
+        }
         queueDeleteDrainLocked();
+    }
+
+    private static void armShutdownAckTimeoutLocked() {
+        if (shutdownAckTimeout != null) MAIN.removeCallbacks(shutdownAckTimeout);
+        long generation = ++shutdownGeneration;
+        shutdownAckTimeout = () -> {
+            synchronized (LOCK) {
+                if (generation != shutdownGeneration || !shutdownPending) return;
+                shutdownPending = false;
+                pendingShutdownId = -1L;
+                requestAfterShutdown = false;
+                shutdownAckTimeout = null;
+                if (status != Status.OFF && status != Status.FAILED_TIMEOUT) {
+                    enabled = false;
+                    preparing = false;
+                    failureReason = "Isolated AI service did not acknowledge shutdown";
+                    failureCode = Status.SERVICE_UNAVAILABLE.name();
+                    setStatus(Status.SERVICE_UNAVAILABLE);
+                }
+                unbindLocked();
+                queueDeleteDrainLocked();
+            }
+        };
+        MAIN.postDelayed(shutdownAckTimeout, SHUTDOWN_ACK_TIMEOUT_MS);
     }
 
     private static String safeFailureCode(String value) {
@@ -627,6 +794,10 @@ public final class LocalContentInference {
         deathRecipient = null;
         shutdownPending = false;
         requestAfterShutdown = false;
+        pendingShutdownId = -1L;
+        if (shutdownAckTimeout != null) MAIN.removeCallbacks(shutdownAckTimeout);
+        shutdownAckTimeout = null;
+        shutdownGeneration++;
         if (bound || binding) {
             Context context = Utils.getContext();
             try { if (context != null) context.unbindService(CONNECTION); } catch (RuntimeException ignored) { }
@@ -634,7 +805,7 @@ public final class LocalContentInference {
         bound = false;
         binding = false;
         bindStartedAtMs = 0L;
-        connectionGeneration++;
+        activeActivationId = ++nextActivationId;
         if (previous != null) queueDeleteDrainLocked();
     }
 
@@ -680,6 +851,10 @@ public final class LocalContentInference {
     }
 
     private static void setStatus(Status value) {
+        if (!isActivationInProgress(value) && activationTimeout != null) {
+            MAIN.removeCallbacks(activationTimeout);
+            activationTimeout = null;
+        }
         if (status == value) return;
         status = value;
         for (WeakReference<StatusListener> reference : STATUS_LISTENERS) {
@@ -692,7 +867,7 @@ public final class LocalContentInference {
     }
 
     private static Status parseStatus(String value) {
-        try { return Status.valueOf(value); } catch (RuntimeException invalid) { return Status.UNAVAILABLE; }
+        try { return Status.valueOf(value); } catch (RuntimeException invalid) { return Status.SERVICE_UNAVAILABLE; }
     }
 
     private static String safeActiveKey(Context context) {
@@ -700,19 +875,19 @@ public final class LocalContentInference {
     }
 
     private static Status statusWithoutSelection(Context context) {
-        if (context == null) return Status.NOT_INSTALLED;
+        if (context == null) return Status.NO_MODEL_SELECTED;
         try {
-            if (!StopSlopModelManager.installed(context).isEmpty()) return Status.INSTALLED_NOT_SELECTED;
-            return StopSlopModelManager.hasModelFiles(context) ? Status.UNAVAILABLE : Status.NOT_INSTALLED;
+            if (!StopSlopModelManager.installed(context).isEmpty()) return Status.NO_MODEL_SELECTED;
+            return StopSlopModelManager.hasModelFiles(context) ? Status.FAILED_VERIFY : Status.NO_MODEL_SELECTED;
         } catch (RuntimeException unavailable) {
-            return Status.UNAVAILABLE;
+            return Status.SERVICE_UNAVAILABLE;
         }
     }
 
     private static String failureForUnselected(Status status) {
-        if (status == Status.INSTALLED_NOT_SELECTED) return "No model is selected";
-        if (status == Status.UNAVAILABLE) return "Model files exist but selection is invalid or incomplete";
-        return "No compatible model is installed";
+        if (status == Status.NO_MODEL_SELECTED) return "No model is selected";
+        if (status == Status.FAILED_VERIFY) return "Model files exist but selection is invalid or incomplete";
+        return "The isolated AI service is unavailable";
     }
 
     private static String boundedDiagnostic(String value, int limit) {
@@ -803,7 +978,10 @@ public final class LocalContentInference {
         }
     }
 
-    public enum Status { OFF, NOT_INSTALLED, INSTALLED_NOT_SELECTED, STARTING, LOADING, READY, UNAVAILABLE }
+    public enum Status {
+        OFF, NO_MODEL_SELECTED, STARTING_SERVICE, VERIFYING_PACKAGE, VERIFICATION_COMPLETE, CREATING_ONNX_SESSIONS,
+        RUNNING_PROBE, READY, FAILED_VERIFY, FAILED_INITIALIZATION, FAILED_TIMEOUT, SERVICE_UNAVAILABLE
+    }
     public enum Outcome { KEEP, BLOCK, UNKNOWN }
 
     public static final class FilterDecision {

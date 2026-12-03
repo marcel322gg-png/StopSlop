@@ -36,7 +36,8 @@ final class TopicFilter implements IFilter {
         boolean semanticRequested = false;
         try { deterministicEnabled = Settings.STOP_SLOP_TOPIC_FILTER.get() && !rules.blocksNothing(); }
         catch (RuntimeException | LinkageError unavailablePreference) { /* Fail open mechanically. */ }
-        try { semanticRequested = Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.get()
+        try { semanticRequested = Settings.STOP_SLOP_AI_ENABLED.get()
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.get()
                 && !rules.semanticTopics().isEmpty(); }
         catch (RuntimeException | LinkageError unavailablePreference) { /* AI stays off. */ }
         try {
@@ -91,7 +92,8 @@ final class TopicFilter implements IFilter {
 
         // The deterministic decision above is complete before optional model state is consulted.
         try {
-            if (!Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.get()) return false;
+            if (!Settings.STOP_SLOP_AI_ENABLED.get()
+                    || !Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.get()) return false;
             List<String> semanticTopics = rules.semanticTopics();
             if (semanticTopics.isEmpty()) return false;
             if (!rules.allowedCreators.isEmpty()) {

@@ -41,6 +41,10 @@ final class OnnxE5SemanticProvider implements AutoCloseable {
     private OrtSession modelSession;
     private final StopSlopModelManager.Model selectedModel;
 
+    interface InitializationListener {
+        void onProbeStarting();
+    }
+
     OnnxE5SemanticProvider(StopSlopModelManager.Model selectedModel) {
         this.selectedModel = selectedModel;
     }
@@ -48,7 +52,7 @@ final class OnnxE5SemanticProvider implements AutoCloseable {
     String modelVersion() { return selectedModel.key(); }
 
     /** Called only by the isolated service's single serialized inference handler. */
-    void initialize() throws Exception {
+    void initialize(InitializationListener listener) throws Exception {
         File modelFile = selectedModel.modelFile();
         File tokenizerFile = selectedModel.tokenizerFile();
         if (!modelFile.isFile() || !tokenizerFile.isFile()) {
@@ -80,9 +84,15 @@ final class OnnxE5SemanticProvider implements AutoCloseable {
 
         // READY means the selected profile can actually tokenize and execute, not just that two
         // session objects were created. Initialization is only called on the bounded worker.
+        if (listener != null) listener.onProbeStarting();
         float[] probe = embed("query: StopSlop initialization check");
         if (probe.length != EMBEDDING_DIMENSIONS) {
             throw new IOException("Embedding initialization check returned an unexpected shape");
+        }
+        for (float value : probe) {
+            if (Float.isNaN(value) || Float.isInfinite(value)) {
+                throw new IOException("Embedding initialization check returned non-finite values");
+            }
         }
         Arrays.fill(probe, 0f);
     }

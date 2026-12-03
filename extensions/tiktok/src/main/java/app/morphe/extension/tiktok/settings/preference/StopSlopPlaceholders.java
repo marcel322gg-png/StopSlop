@@ -62,9 +62,9 @@ final class StopSlopPlaceholders {
         });
         screen.addPreference(ads);
 
-        screen.addPreference(SectionHeadingPreference.stopSlop(context, "AI-generated content"));
-        TogglePreference aiGenerated = new TogglePreference(context, "Hide AI-generated posts",
-                "Off by default. Hide posts with explicit AI labels, metadata, or AI-generation tags. Language and low engagement alone do not count.",
+        screen.addPreference(SectionHeadingPreference.stopSlop(context, "TikTok labels"));
+        TogglePreference aiGenerated = new TogglePreference(context, "Hide TikTok AI-labeled posts",
+                "Deterministic filter for TikTok's explicit AI-generated label. It does not use the local model.",
                 Settings.STOP_SLOP_AI_GENERATED);
         aiGenerated.setChecked(Settings.STOP_SLOP_AI_GENERATED.savedValue()
                 || Settings.HIDE_AI_GENERATED.savedValue());
@@ -86,7 +86,25 @@ final class StopSlopPlaceholders {
         // Resolve the dependency after both preferences are attached to the same hierarchy.
         threshold.setDependency(Settings.STOP_SLOP_MIN_LIKES.key);
 
-        screen.addPreference(SectionHeadingPreference.stopSlop(context, "Topic filtering"));
+        screen.addPreference(SectionHeadingPreference.stopSlop(context, "AI processing"));
+        TogglePreference aiProcessing = new TogglePreference(context, "AI processing",
+                "Off by default. Allows enabled AI features to use the selected local model; it does not turn on Semantic Topic Filter.",
+                Settings.STOP_SLOP_AI_ENABLED);
+        aiProcessing.setChecked(Settings.STOP_SLOP_AI_ENABLED.savedValue());
+        aiProcessing.setSummary(aiProcessingSummary(context));
+        aiProcessing.setOnPreferenceChangeListener((preference, value) -> {
+            boolean enable = Boolean.TRUE.equals(value);
+            if (!Settings.STOP_SLOP_AI_ENABLED.save(enable)) return false;
+            LocalContentInference.onMasterSwitchChanged(enable);
+            refreshAiControls(screen, context);
+            if (enable && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                    && StopSlopModelManager.selectedModel(app.morphe.extension.shared.Utils.getContext()) == null) {
+                app.morphe.extension.shared.Utils.showToastLong(L10n.t(context,
+                        "AI is on. Select, import, or download a model in AI / Models."));
+            }
+            return true;
+        });
+        screen.addPreference(aiProcessing);
         screen.addPreference(new ModelManagerPreference(context));
         Preference aiDiagnostics = new Preference(context);
         aiDiagnostics.setTitle(L10n.t(context, "AI diagnostics"));
@@ -102,6 +120,7 @@ final class StopSlopPlaceholders {
             return true;
         });
         screen.addPreference(aiDiagnostics);
+        screen.addPreference(SectionHeadingPreference.stopSlop(context, "Topic filtering"));
         TogglePreference topicFilter = new TogglePreference(context, "Topic Filter",
                 "Hide posts whose captions match a phrase or hashtag rule. Exceptions and allowed creators take precedence.",
                 Settings.STOP_SLOP_TOPIC_FILTER);
@@ -109,6 +128,7 @@ final class StopSlopPlaceholders {
         TogglePreference semanticTopicFilter = new TogglePreference(context, "Semantic Topic Filter",
                 "Compare caption and hashtag text with your first 16 topic rules using the selected local model. Install a compatible model first.",
                 Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED);
+        semanticTopicFilter.setChecked(Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
         screen.addPreference(semanticTopicFilter);
         Preference clearSavedSemantic = new Preference(context);
         clearSavedSemantic.setKey("stop_slop_clear_saved_semantic_preference");
@@ -119,45 +139,39 @@ final class StopSlopPlaceholders {
                 && !LocalContentInference.isEnabled());
         clearSavedSemantic.setOnPreferenceClickListener(preference -> {
             if (!Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.save(false)) return false;
+            LocalContentInference.setEnabled(false);
             setCheckedWithoutPersist(semanticTopicFilter, false);
             preference.setEnabled(false);
+            refreshAiControls(screen, context);
             semanticTopicFilter.setSummary(modelStatusSummary(context,
                     app.morphe.extension.shared.Utils.getContext()));
             return true;
         });
         screen.addPreference(clearSavedSemantic);
         Context modelContext = app.morphe.extension.shared.Utils.getContext();
-        boolean semanticModelSelected = StopSlopModelManager.selectedModel(modelContext) != null;
-        semanticTopicFilter.setEnabled(semanticModelSelected);
-        if (!semanticModelSelected) {
-            // Keep the persisted user choice. The control is disabled until a compatible model
-            // is selected, and inference remains off while that selection is unavailable.
-            setCheckedWithoutPersist(semanticTopicFilter, false);
-        }
+        boolean semanticModelSelected = Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                && StopSlopModelManager.selectedModel(modelContext) != null;
+        semanticTopicFilter.setEnabled(Settings.STOP_SLOP_AI_ENABLED.savedValue() && semanticModelSelected);
         semanticTopicFilter.setSummary(modelStatusSummary(context, modelContext));
-        if (Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
-                && !LocalContentInference.isEnabled()) {
-            setCheckedWithoutPersist(semanticTopicFilter, false);
-        }
         semanticTopicFilter.setOnPreferenceChangeListener((preference, value) -> {
             boolean enable = Boolean.TRUE.equals(value);
             if (enable) {
+                if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+                    app.morphe.extension.shared.Utils.showToastLong(
+                            L10n.t(context, "Turn on AI processing to use Semantic Topic Filter."));
+                    return false;
+                }
                 Context current = app.morphe.extension.shared.Utils.getContext();
                 if (StopSlopModelManager.selectedModel(current) == null) {
                     app.morphe.extension.shared.Utils.showToastLong(
                             L10n.t(context, "Select a compatible model in AI / Models first."));
                     return false;
                 }
-                if (!LocalContentInference.isReady()) {
-                    LocalContentInference.prepareSelectedModel();
-                    app.morphe.extension.shared.Utils.showToastLong(
-                            L10n.t(context, "The selected model is initializing. Try again when it is ready."));
-                    return false;
-                }
             }
             if (!Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.save(enable)) return false;
             if (enable) LocalContentInference.activateForFiltering();
             else LocalContentInference.setEnabled(false);
+            refreshAiControls(screen, context);
             semanticTopicFilter.setSummary(modelStatusSummary(context,
                     app.morphe.extension.shared.Utils.getContext()));
             return true;
@@ -169,7 +183,8 @@ final class StopSlopPlaceholders {
                 new String[] {"0.80", "0.84", "0.88", "0.92"})
                 .withNote("Higher values require closer meaning. This is cosine similarity, not a probability.");
         screen.addPreference(semanticThreshold);
-        semanticThreshold.setDependency(Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.key);
+        semanticThreshold.setEnabled(Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
         semanticThreshold.setOnPreferenceChangeListener((preference, value) -> {
             try {
                 LocalContentInference.updateTopicConfiguration(
@@ -219,8 +234,72 @@ final class StopSlopPlaceholders {
                 "In TikTok, go to Profile → Menu (☰) → Settings and privacy → Content preferences → Filter keywords. TikTok's filter can remove posts with matching words, variations, and hashtags in supported feeds. Where TikTok offers its AI similar-keyword option, it can also match synonyms and variations. This is TikTok's own negative filter; StopSlop does not read or change its saved keywords."));
     }
 
+    private static String aiProcessingSummary(Context context) {
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+            return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                    ? L10n.t(context, "AI processing is off. Semantic Topic Filter is saved on and suspended.")
+                    : L10n.t(context, "AI processing is off. Deterministic filters remain active.");
+        }
+        switch (LocalContentInference.getStatus()) {
+            case NO_MODEL_SELECTED:
+                return L10n.t(context, "AI is on. Select, import, or download a model in AI / Models.");
+            case STARTING_SERVICE:
+                return L10n.t(context, "AI is starting the isolated service.");
+            case VERIFYING_PACKAGE:
+                return L10n.t(context, "AI is verifying the selected model.");
+            case VERIFICATION_COMPLETE:
+                return L10n.t(context, "Model package verification completed.");
+            case CREATING_ONNX_SESSIONS:
+                return L10n.t(context, "AI is creating ONNX sessions.");
+            case RUNNING_PROBE:
+                return L10n.t(context, "AI is running the model compatibility probe.");
+            case READY:
+                return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                        ? L10n.t(context, "AI is ready. Semantic Topic Filter is active.")
+                        : L10n.t(context, "AI is on. Semantic Topic Filter remains off until enabled.");
+            case FAILED_VERIFY:
+            case FAILED_INITIALIZATION:
+            case FAILED_TIMEOUT:
+            case SERVICE_UNAVAILABLE:
+                return L10n.f(context, "AI failed: %1$s. Retry in AI / Models.",
+                        LocalContentInference.getFailureReason().isEmpty()
+                                ? L10n.t(context, "No further error details.")
+                                : LocalContentInference.getFailureReason());
+            case OFF:
+            default:
+                return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                        ? L10n.t(context, "AI is on. Semantic Topic Filter is suspended until started.")
+                        : L10n.t(context, "AI is on. Semantic Topic Filter remains off until enabled.");
+        }
+    }
+
+    private static void refreshAiControls(PreferenceGroup group, Context context) {
+        if (group == null) return;
+        boolean masterEnabled = Settings.STOP_SLOP_AI_ENABLED.savedValue();
+        Preference master = group.findPreference(Settings.STOP_SLOP_AI_ENABLED.key);
+        if (master != null) master.setSummary(aiProcessingSummary(context));
+        Preference semantic = group.findPreference(Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.key);
+        Context modelContext = app.morphe.extension.shared.Utils.getContext();
+        boolean modelSelected = masterEnabled && StopSlopModelManager.selectedModel(modelContext) != null;
+        if (semantic != null) {
+            semantic.setEnabled(masterEnabled && modelSelected);
+            semantic.setSummary(modelStatusSummary(context, modelContext));
+        }
+        Preference threshold = group.findPreference(Settings.STOP_SLOP_TOPIC_SEMANTIC_THRESHOLD.key);
+        if (threshold != null) threshold.setEnabled(masterEnabled
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
+        Preference clearSaved = group.findPreference("stop_slop_clear_saved_semantic_preference");
+        if (clearSaved != null) clearSaved.setEnabled(
+                Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue() && !LocalContentInference.isEnabled());
+    }
+
     private static String modelStatusSummary(Context displayContext, Context modelContext) {
         if (modelContext == null) modelContext = displayContext;
+        if (!Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+            return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                    ? L10n.t(displayContext, "Semantic Topic Filter is saved on and suspended while AI processing is off.")
+                    : L10n.t(displayContext, "AI processing is off. Deterministic filters remain active.");
+        }
         String key = StopSlopModelManager.activeKey(modelContext);
         List<StopSlopModelManager.Model> models = StopSlopModelManager.installed(modelContext);
         long storage = StopSlopModelManager.installedBytes(modelContext) / (1024 * 1024);
@@ -239,10 +318,16 @@ final class StopSlopPlaceholders {
                     "A selected model is missing or incompatible. Choose another installed model.");
         }
         switch (LocalContentInference.getStatus()) {
-            case STARTING:
-            case LOADING:
-                return L10n.f(displayContext,
-                        "Selected model is initializing: %1$s. Semantic filtering stays fail-open.", selected.name);
+            case STARTING_SERVICE:
+                return L10n.t(displayContext, "Starting isolated AI service.");
+            case VERIFYING_PACKAGE:
+                return L10n.t(displayContext, "Verifying selected model package.");
+            case VERIFICATION_COMPLETE:
+                return L10n.t(displayContext, "Model package verified.");
+            case CREATING_ONNX_SESSIONS:
+                return L10n.t(displayContext, "Creating ONNX sessions.");
+            case RUNNING_PROBE:
+                return L10n.t(displayContext, "Running model compatibility probe.");
             case READY:
                 if (LocalContentInference.isReady()) {
                     return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
@@ -251,25 +336,23 @@ final class StopSlopPlaceholders {
                             : L10n.f(displayContext,
                                     "Selected model is ready: %1$s. Semantic filtering stays off until enabled.", selected.name);
                 }
+                return L10n.t(displayContext, "Selected model is initializing.");
+            case FAILED_VERIFY:
+            case FAILED_INITIALIZATION:
+            case FAILED_TIMEOUT:
+            case SERVICE_UNAVAILABLE:
                 return L10n.f(displayContext,
-                        "Selected model is initializing: %1$s. Semantic filtering stays fail-open.", selected.name);
-            case UNAVAILABLE:
-                return L10n.f(displayContext,
-                        "Semantic model initialization failed: %1$s. Filtering stays fail-open. Retry from Installed models.",
+                        "AI processing failed: %1$s. Semantic filtering stays fail-open. Retry from AI / Models.",
                         L10n.t(displayContext, LocalContentInference.getFailureReason().isEmpty()
-                                ? "ONNX initialization failed" : LocalContentInference.getFailureReason()));
-            case NOT_INSTALLED:
-                return L10n.f(displayContext,
-                        "Selected model: %1$s. Semantic filter is off; runtime is idle. Storage used: %2$d MiB",
-                        selected.name, storage);
-            case INSTALLED_NOT_SELECTED:
-                return L10n.f(displayContext, "Installed but not selected. Storage used: %1$d MiB", storage);
+                                ? "Model initialization failed" : LocalContentInference.getFailureReason()));
+            case NO_MODEL_SELECTED:
+                return L10n.t(displayContext, "No model selected. Select, import, or download one in AI / Models.");
             case OFF:
             default:
                 if (Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
                         && !LocalContentInference.isEnabled()) {
                     return L10n.f(displayContext,
-                            "Saved semantic preference is on but inactive. Start the isolated AI process to use it, or turn it off below. Selected model: %1$s.",
+                            "Semantic Topic Filter is saved on but inactive. Enable it to start the isolated model. Selected model: %1$s.",
                             selected.name);
                 }
                 return L10n.f(displayContext,
@@ -282,21 +365,37 @@ final class StopSlopPlaceholders {
             boolean selected) {
         if (!selected) return L10n.t(context, "Installed, not selected");
         switch (LocalContentInference.getStatus()) {
-            case LOADING:
-            case STARTING:
+            case STARTING_SERVICE:
+                return L10n.t(context, "Selected · starting service");
+            case VERIFYING_PACKAGE:
+                return L10n.t(context, "Selected · verifying");
+            case VERIFICATION_COMPLETE:
+                return L10n.t(context, "Selected · verified");
+            case CREATING_ONNX_SESSIONS:
                 return L10n.t(context, "Selected · initializing");
+            case RUNNING_PROBE:
+                return L10n.t(context, "Selected · checking model");
             case READY:
                 return LocalContentInference.isReady()
                         ? L10n.t(context, "Selected · ready")
                         : L10n.t(context, "Selected · initializing");
-            case UNAVAILABLE:
+            case FAILED_VERIFY:
+            case FAILED_INITIALIZATION:
+            case FAILED_TIMEOUT:
+            case SERVICE_UNAVAILABLE:
                 return L10n.t(context, "Selected · initialization failed");
-            case INSTALLED_NOT_SELECTED:
-                return L10n.t(context, "Installed, not selected");
+            case NO_MODEL_SELECTED:
+                return L10n.t(context, "Selected · model required");
             case OFF:
-            case NOT_INSTALLED:
             default:
                 return L10n.t(context, "Selected · semantic filter off");
+        }
+    }
+
+    private static void activateSelectedIfConfigured() {
+        if (Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()) {
+            LocalContentInference.activateForFiltering();
         }
     }
 
@@ -437,6 +536,7 @@ final class StopSlopPlaceholders {
                         ? "Active model" : "Select model"), (popup, which) -> {
                     if (!StopSlopModelManager.activeKey(getContext()).equals(model.key())
                             && StopSlopModelManager.select(getContext(), model.key())) {
+                        activateSelectedIfConfigured();
                         setSummary(modelSummary(getContext()));
                         refreshTopicControl();
                     }
@@ -563,7 +663,11 @@ final class StopSlopPlaceholders {
             String activeKey = StopSlopModelManager.activeKey(getContext());
             boolean selected = model.key().equals(activeKey);
             boolean failed = selected && LocalContentInference.getStatus()
-                    == LocalContentInference.Status.UNAVAILABLE;
+                    != LocalContentInference.Status.READY
+                    && (LocalContentInference.getStatus() == LocalContentInference.Status.FAILED_VERIFY
+                    || LocalContentInference.getStatus() == LocalContentInference.Status.FAILED_INITIALIZATION
+                    || LocalContentInference.getStatus() == LocalContentInference.Status.FAILED_TIMEOUT
+                    || LocalContentInference.getStatus() == LocalContentInference.Status.SERVICE_UNAVAILABLE);
             String details = L10n.f(getContext(), "Package version: %1$s", model.version)
                     + "\n" + modelRowStateLabel(getContext(), selected)
                     + "\n" + L10n.f(getContext(), "Storage: %1$d MiB", model.installedBytes / (1024 * 1024))
@@ -579,9 +683,11 @@ final class StopSlopPlaceholders {
                     return;
                 }
                 if (StopSlopModelManager.select(getContext(), model.key())) {
-                    String selectionMessage = Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
-                            ? "Selected. Semantic filtering stays fail-open while the new model initializes."
-                            : "Selected. Semantic filtering remains off until you enable it.";
+                    activateSelectedIfConfigured();
+                    String selectionMessage = Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                            && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
+                            ? "Selected. The enabled Semantic Topic Filter is initializing with this model."
+                            : "Selected. Semantic filtering remains off until enabled.";
                     app.morphe.extension.shared.Utils.showToastLong(L10n.t(getContext(), selectionMessage));
                     setSummary(modelSummary(getContext()));
                     refreshTopicControl();
@@ -596,9 +702,12 @@ final class StopSlopPlaceholders {
         private void showModelDetails(StopSlopModelManager.Model model) {
             String details = L10n.f(getContext(), "Package version: %1$s", model.version)
                     + "\n" + L10n.f(getContext(), "Source revision: %1$s", model.revision)
+                    + "\n" + L10n.f(getContext(), "Source repository: %1$s", model.sourceRepository)
                     + "\n" + L10n.f(getContext(), "Publisher: %1$s", model.publisher)
                     + "\n" + L10n.f(getContext(), "Languages: %1$s", model.languages)
                     + "\n" + L10n.f(getContext(), "License: %1$s", model.license)
+                    + "\n" + L10n.f(getContext(), "Model SHA-256: %1$s", model.modelSha256)
+                    + "\n" + L10n.f(getContext(), "Tokenizer SHA-256: %1$s", model.tokenizerSha256)
                     + "\n" + L10n.f(getContext(), "Storage: %1$d MiB", model.installedBytes / (1024 * 1024))
                     + "\n" + L10n.t(getContext(), model.builtInVerified
                             ? "Content matches app-pinned E5 hashes." : "Publisher is not verified.")
@@ -628,7 +737,6 @@ final class StopSlopPlaceholders {
                                     return;
                                 }
                             } else {
-                                Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.save(false);
                                 LocalContentInference.setEnabled(false);
                                 if (!StopSlopModelManager.clearActive(getContext())) {
                                     app.morphe.extension.shared.Utils.showToastLong(L10n.t(getContext(),
@@ -638,6 +746,7 @@ final class StopSlopPlaceholders {
                             }
                         }
                         boolean queued = StopSlopModelManager.remove(getContext(), model.key());
+                        if (queued) activateSelectedIfConfigured();
                         app.morphe.extension.shared.Utils.showToastLong(L10n.t(getContext(), queued
                                 ? "Model removal was queued after inference stops." : "Could not remove this model."));
                         setSummary(modelSummary(getContext()));
@@ -669,21 +778,7 @@ final class StopSlopPlaceholders {
         private void refreshTopicControl() {
             PreferenceGroup group = getParent();
             if (group == null) return;
-            Preference semantic = group.findPreference(Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.key);
-            if (semantic != null) {
-                Context modelContext = app.morphe.extension.shared.Utils.getContext();
-                boolean selected = StopSlopModelManager.selectedModel(modelContext) != null;
-                semantic.setEnabled(selected);
-                if (selected && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
-                        && !LocalContentInference.isEnabled()) {
-                    setCheckedWithoutPersist(semantic, false);
-                }
-                semantic.setSummary(modelStatusSummary(semantic.getContext(), modelContext));
-            }
-            Preference clearSaved = group.findPreference("stop_slop_clear_saved_semantic_preference");
-            if (clearSaved != null) clearSaved.setEnabled(
-                    Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
-                            && !LocalContentInference.isEnabled());
+            refreshAiControls(group, getContext());
         }
 
         private interface OperationStarter {

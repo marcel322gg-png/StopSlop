@@ -41,6 +41,11 @@ final class StopSlopAiProtocol {
     static final String KEY_PSS_KB = "pss_kb";
     static final String KEY_VERIFY_BYTES = "verify_bytes";
     static final String KEY_VERIFY_TOTAL_BYTES = "verify_total_bytes";
+    static final String KEY_ACTIVATION_ID = "activation_id";
+    static final String KEY_VERIFY_FILE_BYTES = "verify_file_bytes";
+    static final String KEY_VERIFY_FILE_TOTAL_BYTES = "verify_file_total_bytes";
+    static final String KEY_VERIFY_PACKAGE_BYTES = "verify_package_bytes";
+    static final String KEY_VERIFY_PACKAGE_TOTAL_BYTES = "verify_package_total_bytes";
 
     private StopSlopAiProtocol() { }
 }

@@ -86,6 +86,9 @@ public final class StopSlopModelManager {
         public final long memoryEstimateBytes;
         public final String languages;
         public final String revision;
+        public final String sourceRepository;
+        public final String modelSha256;
+        public final String tokenizerSha256;
         public final String directory;
         public final boolean builtInVerified;
 
@@ -102,12 +105,24 @@ public final class StopSlopModelManager {
                 publisher = manifest.optString("publisher", "Unverified publisher");
                 license = required(manifest, "licenseSpdx");
                 revision = required(manifest, "sourceRevision");
+                sourceRepository = required(manifest, "sourceRepository");
                 languages = manifest.optString("languages", "Not independently verified");
                 memoryEstimateBytes = manifest.optLong("memoryEstimateBytes", 0L);
                 JSONArray files = manifest.getJSONArray("files");
                 long modelSize = -1L;
                 long tokenizerSize = -1L;
+                String modelHash = "";
+                String tokenizerHash = "";
                 long total = 0L;
+                long packageProgress = 0L;
+                long packageTotal = 0L;
+                for (int i = 0; i < files.length(); i++) {
+                    long size = files.getJSONObject(i).getLong("sizeBytes");
+                    if (size < 0L || Long.MAX_VALUE - packageTotal < size) {
+                        throw new IOException("Model size overflow");
+                    }
+                    packageTotal += size;
+                }
                 boolean known = PROFILE_E5.equals(manifest.getString("engineProfile"));
                 for (int i = 0; i < files.length(); i++) {
                     if (verification != null) verification.check();
@@ -119,13 +134,15 @@ public final class StopSlopModelManager {
                     if (!file.isFile()) throw new ModelVerificationException("MODEL_FILE_MISSING", "A selected model file is missing");
                     if (file.length() != size) throw new ModelVerificationException("MODEL_FILE_SIZE_MISMATCH", "A selected model file has an unexpected size");
                     if (verifyHashes && !hash.equals(verification == null ? sha256(file)
-                            : sha256(file, verification, progress, path, i + 1, files.length(), size))) {
+                            : sha256(file, verification, progress, path, i + 1, files.length(), size,
+                                    packageProgress, packageTotal))) {
                         throw new ModelVerificationException("MODEL_HASH_MISMATCH", "A selected model file failed SHA-256 verification");
                     }
                     if (Long.MAX_VALUE - total < size) throw new IOException("Model size overflow");
                     total += size;
-                    if ("model/model.onnx".equals(path)) modelSize = size;
-                    else if ("tokenizer/tokenizer.onnx".equals(path)) tokenizerSize = size;
+                    packageProgress += size;
+                    if ("model/model.onnx".equals(path)) { modelSize = size; modelHash = hash; }
+                    else if ("tokenizer/tokenizer.onnx".equals(path)) { tokenizerSize = size; tokenizerHash = hash; }
                     else if (!"LICENSE.txt".equals(path) && !"NOTICE.txt".equals(path)) known = false;
                 }
                 if (modelSize <= 0L || tokenizerSize <= 0L) {
@@ -133,6 +150,8 @@ public final class StopSlopModelManager {
                 }
                 modelBytes = modelSize;
                 tokenizerBytes = tokenizerSize;
+                modelSha256 = modelHash;
+                tokenizerSha256 = tokenizerHash;
                 installedBytes = total;
                 directory = folder.getAbsolutePath();
                 builtInVerified = known && isPinnedE5(manifest);
@@ -147,7 +166,8 @@ public final class StopSlopModelManager {
     }
 
     public interface VerificationProgress {
-        void onProgress(String stage, long currentBytes, long totalBytes);
+        void onProgress(String stage, long fileBytes, long fileTotalBytes,
+                long packageBytes, long packageTotalBytes);
     }
 
     /** Cancellation closes the active file stream; a monotonic deadline bounds all verification work. */
@@ -923,7 +943,8 @@ public final class StopSlopModelManager {
     }
 
     private static String sha256(File file, Verification verification, VerificationProgress progress,
-            String path, int index, int count, long fileSize) throws IOException {
+            String path, int index, int count, long fileSize, long packageOffset,
+            long packageTotal) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             InputStream input = new BufferedInputStream(new FileInputStream(file));
@@ -940,7 +961,7 @@ public final class StopSlopModelManager {
                     if (progress != null && (read - lastReport >= 2L * 1024L * 1024L || read == fileSize)) {
                         lastReport = read;
                         progress.onProgress("verifying file " + index + "/" + count + ": " + path,
-                                read, fileSize);
+                                read, fileSize, Math.min(packageTotal, packageOffset + read), packageTotal);
                     }
                 }
             } finally {

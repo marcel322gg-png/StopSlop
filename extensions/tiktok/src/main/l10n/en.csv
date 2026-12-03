@@ -201,9 +201,22 @@ AI Tako,AI Tako
 AI chat,AI chat
 AI diagnostics,AI diagnostics
 AI diagnostics copied. It contains runtime and process details but no captions or account data.,AI diagnostics copied. It contains runtime and process details but no captions or account data.
+AI failed: %1$s. Retry in AI / Models.,AI failed: %1$s. Retry in AI / Models.
+AI is creating ONNX sessions.,AI is creating ONNX sessions.
+"AI is on. Select, import, or download a model in AI / Models.","AI is on. Select, import, or download a model in AI / Models."
+AI is on. Semantic Topic Filter is suspended until started.,AI is on. Semantic Topic Filter is suspended until started.
+AI is on. Semantic Topic Filter remains off until enabled.,AI is on. Semantic Topic Filter remains off until enabled.
+AI is ready. Semantic Topic Filter is active.,AI is ready. Semantic Topic Filter is active.
+AI is running the model compatibility probe.,AI is running the model compatibility probe.
+AI is starting the isolated service.,AI is starting the isolated service.
+AI is verifying the selected model.,AI is verifying the selected model.
 AI model: Not installed. Browse models or import an E5 package; deterministic filters stay available.,AI model: Not installed. Browse models or import an E5 package; deterministic filters stay available.
 AI model: Not installed. Browse or import a compatible E5 package to enable semantic filtering.,AI model: Not installed. Browse or import a compatible E5 package to enable semantic filtering.
 AI model: Not installed. Browse or import a compatible E5 package.,AI model: Not installed. Browse or import a compatible E5 package.
+AI processing,AI processing
+AI processing failed: %1$s. Semantic filtering stays fail-open. Retry from AI / Models.,AI processing failed: %1$s. Semantic filtering stays fail-open. Retry from AI / Models.
+AI processing is off. Deterministic filters remain active.,AI processing is off. Deterministic filters remain active.
+AI processing is off. Semantic Topic Filter is saved on and suspended.,AI processing is off. Semantic Topic Filter is saved on and suspended.
 AI theater,AI theater
 AI unavailable: isolated process is not supported by this patch target,AI unavailable: isolated process is not supported by this patch target
 AI-generated content,AI-generated content
@@ -540,6 +553,7 @@ Compact,Compact
 Compact comment header,Compact comment header
 Compact long-press menu everywhere,Compact long-press menu everywhere
 Compare caption and hashtag text with your first 16 topic rules using the local model. The first feed evaluation stays visible while it loads.,Compare caption and hashtag text with your first 16 topic rules using the local model. The first feed evaluation stays visible while it loads.
+Compare caption and hashtag text with your first 16 topic rules using the selected local model. Install a compatible model first.,Compare caption and hashtag text with your first 16 topic rules using the selected local model. Install a compatible model first.
 Compare gate reads with their previous values.,Compare gate reads with their previous values.
 Config,Config
 Config (Settings Manager),Config (Settings Manager)
@@ -660,6 +674,7 @@ Cover saved to %1$s,Cover saved to %1$s
 "Cover the whole window with half the crop of Fill and half the stretch of Stretch, so neither is easy to spot. A video far from the screen's shape keeps TikTok's size.","Cover the whole window with half the crop of Fill and half the stretch of Stretch, so neither is easy to spot. A video far from the screen's shape keeps TikTok's size."
 Cover the whole window without cropping anything. The video gets a little taller or wider to do it. A video far from the screen's shape keeps TikTok's size.,Cover the whole window without cropping anything. The video gets a little taller or wider to do it. A video far from the screen's shape keeps TikTok's size.
 Create,Create
+Creating ONNX sessions.,Creating ONNX sessions.
 Creator exceptions,Creator exceptions
 Creators and sounds,Creators and sounds
 Creators hidden on this phone,Creators hidden on this phone
@@ -691,6 +706,7 @@ Days to remember a video. Zero removes the age limit. History keeps at most %1$s
 Deactivate or delete account,Deactivate or delete account
 Default,Default
 Default playback speed,Default playback speed
+Delete,Delete
 Delete local model?,Delete local model?
 Delete model,Delete model
 Delete recording files,Delete recording files
@@ -704,7 +720,9 @@ Delivery unconfirmed: %1$d/%2$d chats. Those chats won't be retried today.,Deliv
 Description text size,Description text size
 "Descriptions, captions and text on videos stay in the language they were made in, even with TikTok's Always translate on. See translation still works when you tap it. Comments have their own switch above.","Descriptions, captions and text on videos stay in the language they were made in, even with TikTok's Always translate on. See translation still works when you tap it. Comments have their own switch above."
 Destination updated,Destination updated
+Details,Details
 Details: %1$s,Details: %1$s
+Deterministic filter for TikTok's explicit AI-generated label. It does not use the local model.,Deterministic filter for TikTok's explicit AI-generated label. It does not use the local model.
 Deutsch,Deutsch
 Device access,Device access
 "Device language, then original","Device language, then original"
@@ -742,8 +760,10 @@ Done. %1$d removed.,Done. %1$d removed.
 Done. %1$d unfollowed.,Done. %1$d unfollowed.
 Double tap,Double tap
 Double tap by corner,Double tap by corner
+Download,Download
 Download from HTTPS source,Download from HTTPS source
 "Download lists the qualities this video comes in, with the size TikTok gives for each, and saves the one you pick. The quality above stays as it is for the next save.","Download lists the qualities this video comes in, with the size TikTok gives for each, and saves the one you pick. The quality above stays as it is for the next save."
+Download model package,Download model package
 Download original photos,Download original photos
 Download verified package,Download verified package
 Downloads,Downloads
@@ -971,10 +991,12 @@ Hide Send to new group,Hide Send to new group
 Hide Series,Hide Series
 Hide Settings and privacy rows,Hide Settings and privacy rows
 Hide Thoughts on profiles,Hide Thoughts on profiles
+Hide TikTok AI-labeled posts,Hide TikTok AI-labeled posts
 Hide TikTok Shop,Hide TikTok Shop
 Hide TikTok Shop in search,Hide TikTok Shop in search
 "Hide TikTok Shop posts from the feed, and the shop buttons under captions.","Hide TikTok Shop posts from the feed, and the shop buttons under captions."
 Hide TikTok ads and posts marked as paid partnership or promotional content.,Hide TikTok ads and posts marked as paid partnership or promotional content.
+"Hide TikTok ads, paid partnerships, promotional music, and detected sponsorship signals.","Hide TikTok ads, paid partnerships, promotional music, and detected sponsorship signals."
 "Hide TikTok's ""Search: ..."" banner above the comment count. This doesn't hide the comments or Hushfeed's comment-search box.","Hide TikTok's ""Search: ..."" banner above the comment count. This doesn't hide the comments or Hushfeed's comment-search box."
 Hide TikTok's Auto scroll button,Hide TikTok's Auto scroll button
 Hide TikTok's short drama episodes and the cards that promote them.,Hide TikTok's short drama episodes and the cards that promote them.
@@ -1241,6 +1263,7 @@ Import a font file,Import a font file
 Import an emoji font file,Import an emoji font file
 Import finished,Import finished
 Import loaded values,Import loaded values
+Import model package,Import model package
 Import watch history,Import watch history
 Imported %1$d values,Imported %1$d values
 Imported %1$d values. The menu can undo it.,Imported %1$d values. The menu can undo it.
@@ -1535,7 +1558,10 @@ Model files are removed if TikTok is uninstalled or app data is cleared.,Model f
 Model files exist but are invalid or incomplete,Model files exist but are invalid or incomplete
 Model files exist but are invalid or incomplete. Re-import a compatible E5 package.,Model files exist but are invalid or incomplete. Re-import a compatible E5 package.
 Model files or tensor contract are invalid,Model files or tensor contract are invalid
+Model initialization failed,Model initialization failed
 Model installed and verified. Select it in Installed models to use it.,Model installed and verified. Select it in Installed models to use it.
+Model package verification completed.,Model package verification completed.
+Model package verified.,Model package verified.
 Model package was not installed: %1$s,Model package was not installed: %1$s
 Model removal was queued after inference stops.,Model removal was queued after inference stops.
 More hashtags per post,More hashtags per post
@@ -1595,6 +1621,7 @@ No comments are loaded to export yet.,No comments are loaded to export yet.
 No comments to show,No comments to show
 No compatible model is installed,No compatible model is installed
 No compatible model is installed.,No compatible model is installed.
+No compatible models are currently listed.,No compatible models are currently listed.
 No creator to block on this video,No creator to block on this video
 No creator to hide on this video,No creator to hide on this video
 "No creators are hidden yet. Hide one from a video, or add a handle above.","No creators are hidden yet. Hide one from a video, or add a handle above."
@@ -1606,6 +1633,7 @@ No folder picker here. Type the folder in the row.,No folder picker here. Type t
 No font is imported,No font is imported
 "No full file at this quality, so TikTok saves it","No full file at this quality, so TikTok saves it"
 No full file for this video. Try again later.,No full file for this video. Try again later.
+No further error details.,No further error details.
 No gate data is available. Refresh values from the menu to try again.,No gate data is available. Refresh values from the menu to try again.
 No gate reads were recorded. Use a TikTok feature while recording.,No gate reads were recorded. Use a TikTok feature while recording.
 No gates match this filter.,No gates match this filter.
@@ -1618,6 +1646,7 @@ No limit,No limit
 No matching countries. Try a country name or a two-letter code.,No matching countries. Try a country name or a two-letter code.
 No matching diagnostics found,No matching diagnostics found
 No matching settings,No matching settings
+"No model selected. Select, import, or download one in AI / Models.","No model selected. Select, import, or download one in AI / Models."
 No model selected. Storage used: %1$d MiB,No model selected. Storage used: %1$d MiB
 "No original photos, so TikTok saves it instead","No original photos, so TikTok saves it instead"
 No other app takes shared text,No other app takes shared text
@@ -1679,6 +1708,7 @@ OK,OK
 ONNX Runtime could not execute the selected model,ONNX Runtime could not execute the selected model
 ONNX initialization failed,ONNX initialization failed
 Off,Off
+Off by default. Allows enabled AI features to use the selected local model; it does not turn on Semantic Topic Filter.,Off by default. Allows enabled AI features to use the selected local model; it does not turn on Semantic Topic Filter.
 "Off by default. Hide posts with explicit AI labels, metadata, or AI-generation tags. Language and low engagement alone do not count.","Off by default. Hide posts with explicit AI labels, metadata, or AI-generation tags. Language and low engagement alone do not count."
 "Off forces the value to false, on forces it to true. Reset lets TikTok decide again.","Off forces the value to false, on forces it to true. Reset lets TikTok decide again."
 "Off until you tap it. Wipes TikTok's data once, on the next start, and gives it a new Android ID and advertising ID, so it sees a phone it hasn't met. You'll be signed out and lose your drafts. Hushfeed's settings stay.","Off until you tap it. Wipes TikTok's data once, on the next start, and gives it a new Android ID and advertising ID, so it sees a phone it hasn't met. You'll be signed out and lose your drafts. Hushfeed's settings stay."
@@ -2085,6 +2115,7 @@ Round the corners on profile grids,Round the corners on profile grids
 Rounder,Rounder
 Rows,Rows
 "Run the progress bar from one screen edge to the other, without the gap TikTok leaves at each end.","Run the progress bar from one screen edge to the other, without the gap TikTok leaves at each end."
+Running model compatibility probe.,Running model compatibility probe.
 Runtime profile: %1$s · Android API %2$d+,Runtime profile: %1$s · Android API %2$d+
 SHA-256: %1$s,SHA-256: %1$s
 SIM country preset,SIM country preset
@@ -2249,17 +2280,27 @@ Select every tab,Select every tab
 Select model,Select model
 Selected,Selected
 Selected model files are missing or invalid,Selected model files are missing or invalid
+Selected model is initializing.,Selected model is initializing.
 Selected model is initializing: %1$s. Semantic filtering stays fail-open.,Selected model is initializing: %1$s. Semantic filtering stays fail-open.
 Selected model is ready: %1$s. Semantic filtering stays off until enabled.,Selected model is ready: %1$s. Semantic filtering stays off until enabled.
 Selected model: %1$s. Semantic filter is off; runtime is idle. Storage used: %2$d MiB,Selected model: %1$s. Semantic filter is off; runtime is idle. Storage used: %2$d MiB
+Selected · checking model,Selected · checking model
 Selected · initialization failed,Selected · initialization failed
 Selected · initializing,Selected · initializing
+Selected · model required,Selected · model required
 Selected · ready,Selected · ready
 Selected · semantic filter off,Selected · semantic filter off
+Selected · starting service,Selected · starting service
+Selected · verified,Selected · verified
+Selected · verifying,Selected · verifying
+Selected. Semantic filtering remains off until enabled.,Selected. Semantic filtering remains off until enabled.
 Selected. Semantic filtering remains off until you enable it.,Selected. Semantic filtering remains off until you enable it.
 Selected. Semantic filtering stays fail-open while the new model initializes.,Selected. Semantic filtering stays fail-open while the new model initializes.
+Selected. The enabled Semantic Topic Filter is initializing with this model.,Selected. The enabled Semantic Topic Filter is initializing with this model.
 Selected. The local runtime is verifying and loading this model.,Selected. The local runtime is verifying and loading this model.
 Semantic Topic Filter,Semantic Topic Filter
+Semantic Topic Filter is saved on and suspended while AI processing is off.,Semantic Topic Filter is saved on and suspended while AI processing is off.
+Semantic Topic Filter is saved on but inactive. Enable it to start the isolated model. Selected model: %1$s.,Semantic Topic Filter is saved on but inactive. Enable it to start the isolated model. Selected model: %1$s.
 Semantic filtering is ready with %1$s. Storage used: %2$d MiB,Semantic filtering is ready with %1$s. Storage used: %2$d MiB
 Semantic match threshold,Semantic match threshold
 Semantic model initialization failed: %1$s. Filtering stays fail-open. Retry from Installed models.,Semantic model initialization failed: %1$s. Filtering stays fail-open. Retry from Installed models.
@@ -2500,6 +2541,7 @@ Start tapping this LIVE,Start tapping this LIVE
 Start the day at,Start the day at
 Start today over,Start today over
 Start typing,Start typing
+Starting isolated AI service.,Starting isolated AI service.
 Starts after %1$s other saves,Starts after %1$s other saves
 Starts after one other save,Starts after one other save
 Startup message,Startup message
@@ -2549,6 +2591,7 @@ Stop video looping,Stop video looping
 Stop videos at the end instead of replaying them.,Stop videos at the end instead of replaying them.
 Stop waiting,Stop waiting
 StopSlop,StopSlop
+StopSlop AI diagnostics,StopSlop AI diagnostics
 StopSlop blocked TikTok's reports here. It hasn't confirmed that you stay off viewer lists.,StopSlop blocked TikTok's reports here. It hasn't confirmed that you stay off viewer lists.
 StopSlop is active,StopSlop is active
 StopSlop is paused,StopSlop is paused
@@ -2861,6 +2904,7 @@ TikTok goes back to this phone's IDs after the restart. Tap again to cancel.,Tik
 "TikTok hasn't loaded this setting yet. Open the part of the app that uses it, then come back.","TikTok hasn't loaded this setting yet. Open the part of the app that uses it, then come back."
 TikTok is locked,TikTok is locked
 "TikTok isn't ready yet. Open your Inbox, then try again.","TikTok isn't ready yet. Open your Inbox, then try again."
+TikTok labels,TikTok labels
 "TikTok lets you pick a LIVE's quality only in some rooms. This adds Video quality to the menu in most of the others, and the next room opens at the quality you picked last.","TikTok lets you pick a LIVE's quality only in some rooms. This adds Video quality to the menu in most of the others, and the next room opens at the quality you picked last."
 "TikTok may have taken this message. Delivery isn't confirmed, so it won't be retried today.","TikTok may have taken this message. Delivery isn't confirmed, so it won't be retried today."
 "TikTok needs the microphone permission for speech recognition. Allow it in Android's app settings, then open the LIVE again.","TikTok needs the microphone permission for speech recognition. Allow it in Android's app settings, then open the LIVE again."
@@ -2954,6 +2998,7 @@ Turn off swipe to reply,Turn off swipe to reply
 Turn off the swipe to the side menu,Turn off the swipe to the side menu
 Turn off the timer (TikTok closes at %1$s),Turn off the timer (TikTok closes at %1$s)
 Turn on %1$s first.,Turn on %1$s first.
+Turn on AI processing to use Semantic Topic Filter.,Turn on AI processing to use Semantic Topic Filter.
 Turn on Keep a streak going first,Turn on Keep a streak going first
 Turn on Thoughts,Turn on Thoughts
 Turn on overrides,Turn on overrides
@@ -3003,6 +3048,7 @@ Unlock TikTok,Unlock TikTok
 Unpersonalized For You videos,Unpersonalized For You videos
 Unsent messages,Unsent messages
 "Until you choose here, this sheet follows your choices under Hide share actions.","Until you choose here, this sheet follows your choices under Hide share actions."
+Unverified model source,Unverified model source
 Up and down,Up and down
 "Up to %1$d speeds from %2$s to %3$s, separated by commas. Example: 0.5, 1, 1.5, 2, 2.5, 3. Leave empty for TikTok's list. Restart TikTok to apply this.","Up to %1$d speeds from %2$s to %3$s, separated by commas. Example: 0.5, 1, 1.5, 2, 2.5, 3. Leave empty for TikTok's list. Restart TikTok to apply this."
 Up to %1$s,Up to %1$s
@@ -3043,6 +3089,7 @@ Value,Value
 Value to return,Value to return
 Value: %1$s to %2$s,Value: %1$s to %2$s
 Verified accounts,Verified accounts
+Verifying selected model package.,Verifying selected model package.
 Version %1$s,Version %1$s
 Version %1$s for TikTok %2$s,Version %1$s for TikTok %2$s
 "Version, changes and licenses","Version, changes and licenses"

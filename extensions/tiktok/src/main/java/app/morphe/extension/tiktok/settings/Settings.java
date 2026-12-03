@@ -1568,6 +1568,8 @@ public class Settings extends BaseSettings {
             new StringSetting("stop_slop_topic_rules", "");
     public static final BooleanSetting STOP_SLOP_TOPIC_SEMANTIC_ENABLED =
             new BooleanSetting("stop_slop_topic_semantic_enabled", FALSE);
+    public static final BooleanSetting STOP_SLOP_AI_ENABLED =
+            new BooleanSetting("stop_slop_ai_enabled", FALSE);
     public static final StringSetting STOP_SLOP_TOPIC_SEMANTIC_THRESHOLD =
             new StringSetting("stop_slop_topic_semantic_threshold", "0.84");
     public static final BooleanSetting STOP_SLOP_PREFERRED_CONTENT =
