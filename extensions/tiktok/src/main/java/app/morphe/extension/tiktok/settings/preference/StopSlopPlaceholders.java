@@ -51,6 +51,7 @@ final class StopSlopPlaceholders {
 
     static void addTo(Context context, PreferenceScreen screen) {
         migrateAdSettings();
+        migrateAiGeneratedSetting();
         screen.addPreference(SectionHeadingPreference.stopSlop(context, "Advertising"));
         TogglePreference ads = new TogglePreference(context, "Ads & sponsorships",
                 "Hide TikTok ads, paid partnerships, promotional music, and detected sponsorship signals.",
@@ -120,6 +121,18 @@ final class StopSlopPlaceholders {
             return true;
         });
         screen.addPreference(aiDiagnostics);
+        Preference retryAi = new Preference(context);
+        retryAi.setKey("stop_slop_retry_ai_initialization");
+        retryAi.setTitle(L10n.t(context, "Retry AI initialization"));
+        retryAi.setSummary(L10n.t(context, "Retry the selected model in the isolated AI process."));
+        retryAi.setEnabled(Settings.STOP_SLOP_AI_ENABLED.savedValue()
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
+        retryAi.setOnPreferenceClickListener(preference -> {
+            LocalContentInference.retryInitialization();
+            refreshAiControls(screen, context);
+            return true;
+        });
+        screen.addPreference(retryAi);
         screen.addPreference(SectionHeadingPreference.stopSlop(context, "Topic filtering"));
         TogglePreference topicFilter = new TogglePreference(context, "Topic Filter",
                 "Hide posts whose captions match a phrase or hashtag rule. Exceptions and allowed creators take precedence.",
@@ -257,6 +270,11 @@ final class StopSlopPlaceholders {
                 return Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue()
                         ? L10n.t(context, "AI is ready. Semantic Topic Filter is active.")
                         : L10n.t(context, "AI is on. Semantic Topic Filter remains off until enabled.");
+            case PROCESS_EXITED:
+                return L10n.f(context, "AI enabled (requested), paused after service exit. Retry AI initialization. Last event: %1$s.",
+                        LocalContentInference.getFailureReason().isEmpty()
+                                ? L10n.t(context, "No further error details.")
+                                : LocalContentInference.getFailureReason());
             case FAILED_VERIFY:
             case FAILED_INITIALIZATION:
             case FAILED_TIMEOUT:
@@ -287,6 +305,9 @@ final class StopSlopPlaceholders {
         }
         Preference threshold = group.findPreference(Settings.STOP_SLOP_TOPIC_SEMANTIC_THRESHOLD.key);
         if (threshold != null) threshold.setEnabled(masterEnabled
+                && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
+        Preference retryAi = group.findPreference("stop_slop_retry_ai_initialization");
+        if (retryAi != null) retryAi.setEnabled(masterEnabled
                 && Settings.STOP_SLOP_TOPIC_SEMANTIC_ENABLED.savedValue());
         Preference clearSaved = group.findPreference("stop_slop_clear_saved_semantic_preference");
         if (clearSaved != null) clearSaved.setEnabled(
@@ -337,6 +358,11 @@ final class StopSlopPlaceholders {
                                     "Selected model is ready: %1$s. Semantic filtering stays off until enabled.", selected.name);
                 }
                 return L10n.t(displayContext, "Selected model is initializing.");
+            case PROCESS_EXITED:
+                return L10n.f(displayContext,
+                        "Semantic Topic Filter saved ON, currently paused after service exit. Retry initialization. Last event: %1$s.",
+                        L10n.t(displayContext, LocalContentInference.getFailureReason().isEmpty()
+                                ? "Model initialization failed" : LocalContentInference.getFailureReason()));
             case FAILED_VERIFY:
             case FAILED_INITIALIZATION:
             case FAILED_TIMEOUT:
@@ -384,6 +410,8 @@ final class StopSlopPlaceholders {
             case FAILED_TIMEOUT:
             case SERVICE_UNAVAILABLE:
                 return L10n.t(context, "Selected · initialization failed");
+            case PROCESS_EXITED:
+                return L10n.t(context, "Selected · paused after service exit");
             case NO_MODEL_SELECTED:
                 return L10n.t(context, "Selected · model required");
             case OFF:
@@ -428,7 +456,7 @@ final class StopSlopPlaceholders {
         }
 
         private void showActions() {
-            String message = L10n.t(getContext(), "The official catalog lists compatible E5 packages from StopSlop GitHub Releases. Downloads are explicit and verified against the catalog; model files stay in TikTok private storage. Inference runs locally and AI stays off until enabled.")
+            String message = L10n.t(getContext(), "Only profiles with a real adapter and verified package are downloadable. Supported: multilingual E5 small (94 languages, MIT, 118 MB INT8 weights). Planned, not compatible or downloadable: multilingual MiniLM-L12 (50 languages, Apache-2.0, 118 MB), DistilUSE (50, Apache-2.0, 135 MB), MPNet (50, Apache-2.0, 278 MB), E5-base (94, MIT, 278 MB), LaBSE (109, Apache-2.0, 471 MB), and English all-MiniLM-L6 (23 MB). Each needs an adapter and reference-vector validation. Model files stay private; inference runs locally.")
                     + "\n\n" + modelSummary(getContext());
             new AlertDialog.Builder(getContext())
                     .setTitle("AI / Models")
@@ -851,6 +879,16 @@ final class StopSlopPlaceholders {
             return true;
         });
         return row;
+    }
+
+    private static void migrateAiGeneratedSetting() {
+        SharedPreferences preferences = Setting.preferences.preferences;
+        String marker = "stop_slop_ai_generated_default_migrated_v1";
+        if (preferences.getBoolean(marker, false)) return;
+        boolean currentStored = preferences.contains(Settings.STOP_SLOP_AI_GENERATED.key);
+        boolean legacyStored = preferences.contains(Settings.HIDE_AI_GENERATED.key);
+        if (!currentStored && !legacyStored && !Settings.STOP_SLOP_AI_GENERATED.save(true)) return;
+        preferences.edit().putBoolean(marker, true).apply();
     }
 
     private static void migrateAdSettings() {

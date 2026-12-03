@@ -6,12 +6,15 @@
  */
 package app.morphe.extension.tiktok.feedfilter;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.ServiceConnection;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -27,8 +30,10 @@ import app.morphe.extension.tiktok.blockauthor.Reflect;
 import app.morphe.extension.tiktok.settings.Settings;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -54,12 +59,14 @@ public final class LocalContentInference {
     private static final int MAX_CACHE_ENTRIES = 128;
     private static final int MAX_PENDING = 8;
     private static final long ACTIVATION_TIMEOUT_MS = 90_000L;
-    private static final long SHUTDOWN_ACK_TIMEOUT_MS = 2_000L;
+    private static final long SHUTDOWN_ACK_TIMEOUT_MS = 5_000L;
     private static final long REQUEST_TIMEOUT_MS = 20_000L;
     private static final String SERVICE_CLASS =
             "app.morphe.extension.tiktok.feedfilter.StopSlopAiService";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Object LOCK = new Object();
+    private static final Object LIFECYCLE_LOCK = new Object();
+    private static final ArrayDeque<String> LIFECYCLE_EVENTS = new ArrayDeque<>();
     private static final AtomicLong NEXT_REQUEST_ID = new AtomicLong();
     private static final ResultCache CACHE = new ResultCache();
     private static final CurrentRequests CURRENT_REQUESTS = new CurrentRequests();
@@ -141,13 +148,15 @@ public final class LocalContentInference {
                 }
                 binding = false;
                 bound = true;
+                recordLifecycle("connected");
                 remoteBinder = binder;
                 remote = new Messenger(binder);
-                deathRecipient = () -> MAIN.post(() -> serviceDied("Isolated AI process stopped unexpectedly"));
+                deathRecipient = () -> MAIN.post(() -> { recordLifecycle("binder_death"); serviceDied("Isolated AI process stopped unexpectedly", true); });
                 try {
                     binder.linkToDeath(deathRecipient, 0);
                 } catch (RemoteException dead) {
-                    serviceDied("Isolated AI process stopped unexpectedly");
+                    recordLifecycle("binder_already_dead");
+                    serviceDied("Isolated AI process stopped unexpectedly", true);
                     return;
                 }
                 sendInitializeLocked();
@@ -155,14 +164,17 @@ public final class LocalContentInference {
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
-            serviceDied("Isolated AI process stopped unexpectedly");
+            recordLifecycle("service_disconnected");
+            serviceDied("Isolated AI process stopped unexpectedly", true);
         }
 
         @Override public void onBindingDied(ComponentName name) {
+            recordLifecycle("binding_died");
             serviceDied("AI unavailable: isolated process is not supported by this patch target");
         }
 
         @Override public void onNullBinding(ComponentName name) {
+            recordLifecycle("null_binding");
             serviceDied("AI unavailable: isolated process is not supported by this patch target");
         }
     };
@@ -341,7 +353,22 @@ public final class LocalContentInference {
     public static boolean isReady() { return status == Status.READY; }
     public static boolean isEnabled() { return enabled; }
     public static Status getStatus() { return status; }
-    public static String getFailureReason() { return failureReason; }
+    public static String getFailureReason() {
+        if (status == Status.PROCESS_EXITED) {
+            String diagnostic = processExitDiagnostic();
+            String marker = "; exit_reason=";
+            int start = diagnostic.indexOf(marker);
+            if (start >= 0) {
+                start += marker.length();
+                int end = diagnostic.indexOf(';', start);
+                String reason = end < 0 ? diagnostic.substring(start) : diagnostic.substring(start, end);
+                if (!reason.isEmpty() && !"NO_EXACT_SERVICE_PID".equals(reason)
+                        && !"NO_MATCHING_EXIT_RECORD".equals(reason)
+                        && !"UNKNOWN".equals(reason)) return reason;
+            }
+        }
+        return failureReason;
+    }
 
     public static String diagnosticsSummary() {
         String state = status.name();
@@ -364,7 +391,78 @@ public final class LocalContentInference {
                 + "; verify_file_total_bytes=" + verificationTotalBytes
                 + "; verify_package_bytes=" + verificationPackageBytes
                 + "; verify_package_total_bytes=" + verificationPackageTotalBytes
-                + "; failure=" + safeFailureCode(failureCode);
+                + "; failure=" + safeFailureCode(failureCode)
+                + processExitDiagnostic()
+                + "; lifecycle=" + lifecycleSummary();
+    }
+
+    private static void recordLifecycle(String event) {
+        String safe = event == null ? "unknown" : event.replaceAll("[^a-z0-9_-]", "_");
+        synchronized (LIFECYCLE_LOCK) {
+            if (LIFECYCLE_EVENTS.size() >= 16) LIFECYCLE_EVENTS.removeFirst();
+            LIFECYCLE_EVENTS.addLast(android.os.SystemClock.elapsedRealtime() + ":" + safe);
+        }
+    }
+
+    private static String lifecycleSummary() {
+        synchronized (LIFECYCLE_LOCK) {
+            if (LIFECYCLE_EVENTS.isEmpty()) return "none";
+            StringBuilder result = new StringBuilder();
+            for (String event : LIFECYCLE_EVENTS) {
+                if (result.length() > 0) result.append(',');
+                result.append(event);
+            }
+            return result.toString();
+        }
+    }
+
+    private static String processExitDiagnostic() {
+        if (Build.VERSION.SDK_INT < 30) return "; exit_api=unavailable_api23_29; exit_reason=UNKNOWN";
+        Context context = Utils.getContext();
+        if (context == null || servicePid <= 0) return "; exit_api=available; exit_reason=NO_EXACT_SERVICE_PID";
+        try {
+            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) return "; exit_api=available; exit_reason=UNAVAILABLE";
+            List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(
+                    context.getPackageName(), servicePid, 16);
+            String expectedProcess = context.getPackageName() + ":stopslop_ai";
+            for (ApplicationExitInfo exit : exits) {
+                if (exit.getPid() != servicePid || !expectedProcess.equals(exit.getProcessName())) continue;
+                boolean traceAvailable = false;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    InputStream trace = exit.getTraceInputStream();
+                    if (trace != null) {
+                        traceAvailable = true;
+                        try { trace.close(); } catch (java.io.IOException ignored) { }
+                    }
+                }
+                return "; exit_api=available; exit_reason=" + exitReason(exit.getReason())
+                        + "; exit_status_signal=" + exit.getStatus()
+                        + "; exit_time_ms=" + exit.getTimestamp()
+                        + "; exit_importance=" + exit.getImportance()
+                        + "; exit_pss_kb=" + exit.getPss()
+                        + "; exit_rss_kb=" + exit.getRss()
+                        + "; native_trace_available=" + traceAvailable;
+            }
+            return "; exit_api=available; exit_reason=NO_MATCHING_EXIT_RECORD; native_trace_available=false";
+        } catch (Exception unavailable) {
+            return "; exit_api=available; exit_reason=QUERY_FAILED; native_trace_available=unknown";
+        }
+    }
+
+    private static String exitReason(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_CRASH: return "REASON_CRASH";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "REASON_CRASH_NATIVE";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "REASON_LOW_MEMORY";
+            case ApplicationExitInfo.REASON_ANR: return "REASON_ANR";
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "REASON_EXIT_SELF";
+            case ApplicationExitInfo.REASON_SIGNALED: return "REASON_SIGNALED";
+            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "REASON_INITIALIZATION_FAILURE";
+            case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "REASON_DEPENDENCY_DIED";
+            case ApplicationExitInfo.REASON_OTHER: return "REASON_OTHER";
+            default: return "UNKNOWN";
+        }
     }
 
     public static void addStatusListener(StatusListener listener) {
@@ -432,7 +530,7 @@ public final class LocalContentInference {
                 remote.send(request); // Messenger is one-way; no inference occurs on this caller.
             } catch (RemoteException dead) {
                 clearPendingLocked();
-                MAIN.post(() -> serviceDied("Isolated AI process stopped unexpectedly"));
+                MAIN.post(() -> serviceDied("Isolated AI process stopped unexpectedly", true));
             }
         }
         return FilterDecision.unknown();
@@ -479,6 +577,7 @@ public final class LocalContentInference {
         }
         if (binding || bound || isFailureState(status)) return;
         startActivationDeadlineLocked();
+        recordLifecycle("bind_started");
         Intent intent = new Intent().setClassName(context.getPackageName(), SERVICE_CLASS);
         binding = true;
         bindStartedAtMs = android.os.SystemClock.elapsedRealtime();
@@ -549,7 +648,8 @@ public final class LocalContentInference {
 
     private static boolean isFailureState(Status value) {
         return value == Status.FAILED_VERIFY || value == Status.FAILED_INITIALIZATION
-                || value == Status.FAILED_TIMEOUT || value == Status.SERVICE_UNAVAILABLE;
+                || value == Status.FAILED_TIMEOUT || value == Status.SERVICE_UNAVAILABLE
+                || value == Status.PROCESS_EXITED;
     }
 
     private static boolean aiFeatureAllowed() {
@@ -578,6 +678,7 @@ public final class LocalContentInference {
     private static void shutdownRemoteLocked() {
         if (remote != null) {
             if (shutdownPending) return;
+            recordLifecycle("shutdown_requested");
             shutdownPending = true;
             pendingShutdownId = activeActivationId;
             Message shutdown = Message.obtain(null, StopSlopAiProtocol.MSG_SHUTDOWN);
@@ -597,7 +698,7 @@ public final class LocalContentInference {
     private static void sendLocked(Message message) {
         try { remote.send(message); }
         catch (RemoteException dead) {
-            MAIN.post(() -> serviceDied("Isolated AI process stopped unexpectedly"));
+            MAIN.post(() -> serviceDied("Isolated AI process stopped unexpectedly", true));
         }
     }
 
@@ -636,6 +737,7 @@ public final class LocalContentInference {
             failureReason = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_FAILURE, ""), 96);
             failureCode = safeFailureCode(data.getString(StopSlopAiProtocol.KEY_FAILURE_CODE, ""));
             Status parsed = parseStatus(newStatus);
+            recordLifecycle("status_" + parsed.name().toLowerCase(Locale.ROOT));
             if (isFailureState(parsed) || parsed == Status.NO_MODEL_SELECTED || parsed == Status.OFF) {
                 enabled = false;
                 preparing = false;
@@ -680,6 +782,7 @@ public final class LocalContentInference {
             synchronized (LOCK) {
                 if (message.getData().getLong(StopSlopAiProtocol.KEY_ACTIVATION_ID, -1L)
                         != pendingShutdownId) return;
+                recordLifecycle("shutdown_acknowledged");
                 shutdownPending = false;
                 pendingShutdownId = -1L;
                 if (shutdownAckTimeout != null) MAIN.removeCallbacks(shutdownAckTimeout);
@@ -714,12 +817,23 @@ public final class LocalContentInference {
     }
 
     private static void serviceDied(String reason) {
+        serviceDied(reason, false);
+    }
+
+    private static void serviceDied(String reason, boolean processExited) {
         synchronized (LOCK) {
-            if (status == Status.FAILED_TIMEOUT) {
+            if (status == Status.FAILED_TIMEOUT || isFailureState(status)) {
                 unbindLocked();
                 return;
             }
-            failLocked(reason);
+            if (status == Status.OFF || !Settings.STOP_SLOP_AI_ENABLED.savedValue()) {
+                recordLifecycle("service_exit_after_off");
+                unbindLocked();
+                return;
+            }
+            recordLifecycle(processExited ? "binder_or_process_exit" : "service_failure");
+            if (processExited) failLocked(reason, Status.PROCESS_EXITED, false);
+            else failLocked(reason);
         }
     }
 
@@ -773,6 +887,7 @@ public final class LocalContentInference {
                     failureCode = Status.SERVICE_UNAVAILABLE.name();
                     setStatus(Status.SERVICE_UNAVAILABLE);
                 }
+                recoverVerifiedStuckServiceProcessLocked();
                 unbindLocked();
                 queueDeleteDrainLocked();
             }
@@ -780,11 +895,39 @@ public final class LocalContentInference {
         MAIN.postDelayed(shutdownAckTimeout, SHUTDOWN_ACK_TIMEOUT_MS);
     }
 
+    private static void recoverVerifiedStuckServiceProcessLocked() {
+        Context context = Utils.getContext();
+        int expectedPid = servicePid;
+        if (context == null || expectedPid <= 0) {
+            recordLifecycle("stuck_service_not_killed_no_pid");
+            return;
+        }
+        String expectedName = context.getPackageName() + ":stopslop_ai";
+        int expectedUid = context.getApplicationInfo().uid;
+        try {
+            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) throw new IllegalStateException("ActivityManager unavailable");
+            List<ActivityManager.RunningAppProcessInfo> running = manager.getRunningAppProcesses();
+            if (running != null) for (ActivityManager.RunningAppProcessInfo process : running) {
+                if (process.pid == expectedPid && process.uid == expectedUid
+                        && expectedName.equals(process.processName)) {
+                    recordLifecycle("verified_stuck_service_kill");
+                    android.os.Process.killProcess(expectedPid);
+                    return;
+                }
+            }
+            recordLifecycle("stuck_service_not_killed_identity_mismatch");
+        } catch (RuntimeException unavailable) {
+            recordLifecycle("stuck_service_not_killed_verification_failed");
+        }
+    }
+
     private static String safeFailureCode(String value) {
         return value != null && value.matches("[A-Z0-9_]{1,48}") ? value : "NONE";
     }
 
     private static void unbindLocked() {
+        if (bound || binding) recordLifecycle("client_unbound");
         Messenger previous = remote;
         remote = null;
         if (remoteBinder != null && deathRecipient != null) {
@@ -980,7 +1123,7 @@ public final class LocalContentInference {
 
     public enum Status {
         OFF, NO_MODEL_SELECTED, STARTING_SERVICE, VERIFYING_PACKAGE, VERIFICATION_COMPLETE, CREATING_ONNX_SESSIONS,
-        RUNNING_PROBE, READY, FAILED_VERIFY, FAILED_INITIALIZATION, FAILED_TIMEOUT, SERVICE_UNAVAILABLE
+        RUNNING_PROBE, READY, FAILED_VERIFY, FAILED_INITIALIZATION, FAILED_TIMEOUT, SERVICE_UNAVAILABLE, PROCESS_EXITED
     }
     public enum Outcome { KEEP, BLOCK, UNKNOWN }
 

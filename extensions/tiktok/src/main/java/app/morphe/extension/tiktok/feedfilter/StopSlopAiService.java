@@ -104,6 +104,7 @@ public final class StopSlopAiService extends Service {
     private volatile long verificationPackageBytes;
     private volatile long verificationPackageTotalBytes;
     private Messenger initializationReply;
+    private Messenger lastClient;
     private long activationId;
     private volatile OnnxE5SemanticProvider provider;
     private volatile String modelKey = "";
@@ -182,6 +183,7 @@ public final class StopSlopAiService extends Service {
         verificationPackageBytes = 0L;
         verificationPackageTotalBytes = 0L;
         initializationReply = replyTo;
+        lastClient = replyTo;
         initDurationMs = 0L;
         sendStatus(replyTo);
         String expectedProcess = getPackageName() + ":stopslop_ai";
@@ -519,6 +521,13 @@ public final class StopSlopAiService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (!STATE_OFF.equals(status) && lastClient != null) {
+            status = STATE_SERVICE_UNAVAILABLE;
+            failure = "Isolated AI service was destroyed";
+            failureCode = "SERVICE_DESTROYED";
+            stage = "service destroyed";
+            sendStatus(lastClient);
+        }
         initializationGeneration++;
         cancelVerification();
         semanticEnabled = false;

@@ -201,6 +201,7 @@ AI Tako,AI Tako
 AI chat,AI chat
 AI diagnostics,AI diagnostics
 AI diagnostics copied. It contains runtime and process details but no captions or account data.,AI diagnostics copied. It contains runtime and process details but no captions or account data.
+"AI enabled (requested), paused after service exit. Retry AI initialization. Last event: %1$s.","AI enabled (requested), paused after service exit. Retry AI initialization. Last event: %1$s."
 AI failed: %1$s. Retry in AI / Models.,AI failed: %1$s. Retry in AI / Models.
 AI is creating ONNX sessions.,AI is creating ONNX sessions.
 "AI is on. Select, import, or download a model in AI / Models.","AI is on. Select, import, or download a model in AI / Models."
@@ -1761,6 +1762,7 @@ Only bottom tabs TikTok has loaded on this device are shown here. This doesn't f
 Only fields the Lab can check and copy safely are shown.,Only fields the Lab can check and copy safely are shown.
 Only from these countries,Only from these countries
 Only on the sides of the video,Only on the sides of the video
+"Only profiles with a real adapter and verified package are downloadable. Supported: multilingual E5 small (94 languages, MIT, 118 MB INT8 weights). Planned, not compatible or downloadable: multilingual MiniLM-L12 (50 languages, Apache-2.0, 118 MB), DistilUSE (50, Apache-2.0, 135 MB), MPNet (50, Apache-2.0, 278 MB), E5-base (94, MIT, 278 MB), LaBSE (109, Apache-2.0, 471 MB), and English all-MiniLM-L6 (23 MB). Each needs an adapter and reference-vector validation. Model files stay private; inference runs locally.","Only profiles with a real adapter and verified package are downloadable. Supported: multilingual E5 small (94 languages, MIT, 118 MB INT8 weights). Planned, not compatible or downloadable: multilingual MiniLM-L12 (50 languages, Apache-2.0, 118 MB), DistilUSE (50, Apache-2.0, 135 MB), MPNet (50, Apache-2.0, 278 MB), E5-base (94, MIT, 278 MB), LaBSE (109, Apache-2.0, 471 MB), and English all-MiniLM-L6 (23 MB). Each needs an adapter and reference-vector validation. Model files stay private; inference runs locally."
 Only tabs TikTok has loaded on this device are shown here. This doesn't force unavailable tabs to appear.,Only tabs TikTok has loaded on this device are shown here. This doesn't force unavailable tabs to appear.
 Only the first %1$s are in the file.,Only the first %1$s are in the file.
 Only the first %1$s characters of the sample were checked.,Only the first %1$s characters of the sample were checked.
@@ -2098,7 +2100,9 @@ Restoring seen history,Restoring seen history
 Restoring your settings,Restoring your settings
 Resume videos after scrolling,Resume videos after scrolling
 Retry,Retry
+Retry AI initialization,Retry AI initialization
 Retry initialization,Retry initialization
+Retry the selected model in the isolated AI process.,Retry the selected model in the isolated AI process.
 Return a copy with the fields below changed,Return a copy with the fields below changed
 Return after using a TikTok feature to see every gate read during the recording.,Return after using a TikTok feature to see every gate read during the recording.
 Returns %1$s,Returns %1$s
@@ -2288,6 +2292,7 @@ Selected · checking model,Selected · checking model
 Selected · initialization failed,Selected · initialization failed
 Selected · initializing,Selected · initializing
 Selected · model required,Selected · model required
+Selected · paused after service exit,Selected · paused after service exit
 Selected · ready,Selected · ready
 Selected · semantic filter off,Selected · semantic filter off
 Selected · starting service,Selected · starting service
@@ -2301,6 +2306,7 @@ Selected. The local runtime is verifying and loading this model.,Selected. The l
 Semantic Topic Filter,Semantic Topic Filter
 Semantic Topic Filter is saved on and suspended while AI processing is off.,Semantic Topic Filter is saved on and suspended while AI processing is off.
 Semantic Topic Filter is saved on but inactive. Enable it to start the isolated model. Selected model: %1$s.,Semantic Topic Filter is saved on but inactive. Enable it to start the isolated model. Selected model: %1$s.
+"Semantic Topic Filter saved ON, currently paused after service exit. Retry initialization. Last event: %1$s.","Semantic Topic Filter saved ON, currently paused after service exit. Retry initialization. Last event: %1$s."
 Semantic filtering is ready with %1$s. Storage used: %2$d MiB,Semantic filtering is ready with %1$s. Storage used: %2$d MiB
 Semantic match threshold,Semantic match threshold
 Semantic model initialization failed: %1$s. Filtering stays fail-open. Retry from Installed models.,Semantic model initialization failed: %1$s. Filtering stays fail-open. Retry from Installed models.
