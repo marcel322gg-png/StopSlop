@@ -271,10 +271,13 @@ final class StopSlopPlaceholders {
                         ? L10n.t(context, "AI is ready. Semantic Topic Filter is active.")
                         : L10n.t(context, "AI is on. Semantic Topic Filter remains off until enabled.");
             case PROCESS_EXITED:
-                return L10n.f(context, "AI enabled (requested), paused after service exit. Retry AI initialization. Last event: %1$s.",
-                        LocalContentInference.getFailureReason().isEmpty()
-                                ? L10n.t(context, "No further error details.")
-                                : LocalContentInference.getFailureReason());
+                String exitReason = LocalContentInference.getFailureReason();
+                if ("REASON_CRASH_NATIVE".equals(exitReason)) {
+                    return L10n.t(context,
+                            "PAUSED - NATIVE CRASH. AI requested ON; effective OFF. Retry initialization.");
+                }
+                return L10n.f(context, "AI requested ON; effective OFF after service exit (%1$s). Retry initialization.",
+                        exitReason.isEmpty() ? L10n.t(context, "No further error details.") : exitReason);
             case FAILED_VERIFY:
             case FAILED_INITIALIZATION:
             case FAILED_TIMEOUT:
@@ -359,10 +362,14 @@ final class StopSlopPlaceholders {
                 }
                 return L10n.t(displayContext, "Selected model is initializing.");
             case PROCESS_EXITED:
+                String exitReason = LocalContentInference.getFailureReason();
+                if ("REASON_CRASH_NATIVE".equals(exitReason)) {
+                    return L10n.t(displayContext,
+                            "Saved ON; effective OFF until AI READY. Paused after native crash. Retry initialization.");
+                }
                 return L10n.f(displayContext,
-                        "Semantic Topic Filter saved ON, currently paused after service exit. Retry initialization. Last event: %1$s.",
-                        L10n.t(displayContext, LocalContentInference.getFailureReason().isEmpty()
-                                ? "Model initialization failed" : LocalContentInference.getFailureReason()));
+                        "Saved ON; effective OFF until AI READY. Paused after service exit (%1$s). Retry initialization.",
+                        exitReason.isEmpty() ? L10n.t(displayContext, "Model initialization failed") : exitReason);
             case FAILED_VERIFY:
             case FAILED_INITIALIZATION:
             case FAILED_TIMEOUT:
@@ -411,7 +418,7 @@ final class StopSlopPlaceholders {
             case SERVICE_UNAVAILABLE:
                 return L10n.t(context, "Selected · initialization failed");
             case PROCESS_EXITED:
-                return L10n.t(context, "Selected · paused after service exit");
+                return L10n.t(context, "Selected · paused");
             case NO_MODEL_SELECTED:
                 return L10n.t(context, "Selected · model required");
             case OFF:

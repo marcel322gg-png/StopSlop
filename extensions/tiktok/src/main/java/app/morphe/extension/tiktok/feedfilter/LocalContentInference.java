@@ -103,6 +103,8 @@ public final class LocalContentInference {
     private static volatile int servicePid;
     private static volatile int serviceApi;
     private static volatile int servicePssKb;
+    private static volatile int nativeTracePid;
+    private static volatile String nativeTraceSummary = "NATIVE_TRACE_NOT_REQUESTED";
     private static volatile long serviceStartupDurationMs;
     private static volatile long initializationDurationMs;
     private static volatile long lastInferenceDurationMs;
@@ -148,6 +150,8 @@ public final class LocalContentInference {
                 }
                 binding = false;
                 bound = true;
+                nativeTracePid = 0;
+                nativeTraceSummary = "NATIVE_TRACE_NOT_REQUESTED";
                 recordLifecycle("connected");
                 remoteBinder = binder;
                 remote = new Messenger(binder);
@@ -417,36 +421,44 @@ public final class LocalContentInference {
     }
 
     private static String processExitDiagnostic() {
-        if (Build.VERSION.SDK_INT < 30) return "; exit_api=unavailable_api23_29; exit_reason=UNKNOWN";
+        if (Build.VERSION.SDK_INT < 30) return "; exit_api=unavailable_api23_29; exit_reason=UNKNOWN; native_trace=NATIVE_TRACE_UNAVAILABLE";
         Context context = Utils.getContext();
         if (context == null || servicePid <= 0) return "; exit_api=available; exit_reason=NO_EXACT_SERVICE_PID";
         try {
             ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
             if (manager == null) return "; exit_api=available; exit_reason=UNAVAILABLE";
+            int expectedUid = context.getApplicationInfo().uid;
             List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(
                     context.getPackageName(), servicePid, 16);
             String expectedProcess = context.getPackageName() + ":stopslop_ai";
             for (ApplicationExitInfo exit : exits) {
-                if (exit.getPid() != servicePid || !expectedProcess.equals(exit.getProcessName())) continue;
-                boolean traceAvailable = false;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    InputStream trace = exit.getTraceInputStream();
-                    if (trace != null) {
-                        traceAvailable = true;
-                        try { trace.close(); } catch (java.io.IOException ignored) { }
+                if (exit.getPid() != servicePid || !expectedProcess.equals(exit.getProcessName())
+                        || exit.getPackageUid() != expectedUid || exit.getRealUid() != expectedUid) continue;
+                String reason = exitReason(exit.getReason());
+                String traceSummary = "not_applicable";
+                if (exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    if (Build.VERSION.SDK_INT < 31) {
+                        traceSummary = "NATIVE_TRACE_UNAVAILABLE";
+                    } else if (nativeTracePid == servicePid) {
+                        traceSummary = nativeTraceSummary;
+                    } else {
+                        InputStream trace = exit.getTraceInputStream();
+                        traceSummary = StopSlopNativeTombstone.parse(trace, servicePid, expectedUid);
+                        nativeTraceSummary = traceSummary;
+                        nativeTracePid = servicePid;
                     }
                 }
-                return "; exit_api=available; exit_reason=" + exitReason(exit.getReason())
+                return "; exit_api=available; exit_reason=" + reason
                         + "; exit_status_signal=" + exit.getStatus()
                         + "; exit_time_ms=" + exit.getTimestamp()
                         + "; exit_importance=" + exit.getImportance()
                         + "; exit_pss_kb=" + exit.getPss()
                         + "; exit_rss_kb=" + exit.getRss()
-                        + "; native_trace_available=" + traceAvailable;
+                        + "; native_trace=" + traceSummary;
             }
-            return "; exit_api=available; exit_reason=NO_MATCHING_EXIT_RECORD; native_trace_available=false";
+            return "; exit_api=available; exit_reason=NO_MATCHING_EXIT_RECORD; native_trace=NATIVE_TRACE_UNAVAILABLE";
         } catch (Exception unavailable) {
-            return "; exit_api=available; exit_reason=QUERY_FAILED; native_trace_available=unknown";
+            return "; exit_api=available; exit_reason=QUERY_FAILED; native_trace=QUERY_FAILED";
         }
     }
 
@@ -717,7 +729,12 @@ public final class LocalContentInference {
                     && (!reportedModel.equals(selectedModelKey)
                     || !reportedRevision.equalsIgnoreCase(selectedModelRevision))) return;
             serviceProcess = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_PROCESS, "unknown"), 96);
-            servicePid = Math.max(0, data.getInt(StopSlopAiProtocol.KEY_PID, 0));
+            int reportedPid = Math.max(0, data.getInt(StopSlopAiProtocol.KEY_PID, 0));
+            if (reportedPid != servicePid) {
+                nativeTracePid = 0;
+                nativeTraceSummary = "NATIVE_TRACE_NOT_REQUESTED";
+            }
+            servicePid = reportedPid;
             serviceModelKey = reportedModel;
             serviceRevision = reportedRevision;
             serviceStage = boundedDiagnostic(data.getString(StopSlopAiProtocol.KEY_PHASE, "unknown"), 96);

@@ -3416,3 +3416,8 @@ Retry AI initialization	KI-Initialisierung erneut starten
 Retry the selected model in the isolated AI process.	Das ausgewählte Modell im isolierten KI-Prozess erneut starten.
 Selected · paused after service exit	Ausgewählt · nach Dienstende angehalten
 Semantic Topic Filter saved ON, currently paused after service exit. Retry initialization. Last event: %1$s.	Semantischer Themenfilter ist gespeichert eingeschaltet, nach Dienstende aber angehalten. Starte die Initialisierung erneut. Letztes Ereignis: %1$s.
+PAUSED - NATIVE CRASH. AI requested ON; effective OFF. Retry initialization.	ANGEHALTEN – NATIVER ABSTURZ. KI angefordert EIN; effektiv AUS. Initialisierung erneut starten.
+AI requested ON; effective OFF after service exit (%1$s). Retry initialization.	KI angefordert EIN; nach Dienstende effektiv AUS (%1$s). Initialisierung erneut starten.
+Saved ON; effective OFF until AI READY. Paused after native crash. Retry initialization.	Gespeichert EIN; effektiv AUS, bis KI BEREIT ist. Nach nativem Absturz angehalten. Initialisierung erneut starten.
+Saved ON; effective OFF until AI READY. Paused after service exit (%1$s). Retry initialization.	Gespeichert EIN; effektiv AUS, bis KI BEREIT ist. Nach Dienstende angehalten (%1$s). Initialisierung erneut starten.
+Selected · paused	Ausgewählt · angehalten

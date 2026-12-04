@@ -218,6 +218,7 @@ AI processing,AI processing
 AI processing failed: %1$s. Semantic filtering stays fail-open. Retry from AI / Models.,AI processing failed: %1$s. Semantic filtering stays fail-open. Retry from AI / Models.
 AI processing is off. Deterministic filters remain active.,AI processing is off. Deterministic filters remain active.
 AI processing is off. Semantic Topic Filter is saved on and suspended.,AI processing is off. Semantic Topic Filter is saved on and suspended.
+AI requested ON; effective OFF after service exit (%1$s). Retry initialization.,AI requested ON; effective OFF after service exit (%1$s). Retry initialization.
 AI theater,AI theater
 AI unavailable: isolated process is not supported by this patch target,AI unavailable: isolated process is not supported by this patch target
 AI-generated content,AI-generated content
@@ -1824,6 +1825,7 @@ Overrides are disabled in the Feature Gate Lab.,Overrides are disabled in the Fe
 Overrides disabled. Restart TikTok to apply.,Overrides disabled. Restart TikTok to apply.
 Overrides enabled. Restart TikTok to apply.,Overrides enabled. Restart TikTok to apply.
 Own profile counts,Own profile counts
+PAUSED - NATIVE CRASH. AI requested ON; effective OFF. Retry initialization.,PAUSED - NATIVE CRASH. AI requested ON; effective OFF. Retry initialization.
 Package hashes are checked before activation. SHA-256 is not a publisher signature.,Package hashes are checked before activation. SHA-256 is not a publisher signature.
 Package version: %1$s,Package version: %1$s
 Paid partnerships,Paid partnerships
@@ -2191,6 +2193,8 @@ Saved %1$s original photos,Saved %1$s original photos
 Saved %1$s seen videos to the file,Saved %1$s seen videos to the file
 Saved %1$s videos,Saved %1$s videos
 Saved 1 seen video to the file,Saved 1 seen video to the file
+Saved ON; effective OFF until AI READY. Paused after native crash. Retry initialization.,Saved ON; effective OFF until AI READY. Paused after native crash. Retry initialization.
+Saved ON; effective OFF until AI READY. Paused after service exit (%1$s). Retry initialization.,Saved ON; effective OFF until AI READY. Paused after service exit (%1$s). Retry initialization.
 Saved in %1$s with %2$s of %3$s subtitles,Saved in %1$s with %2$s of %3$s subtitles
 Saved one account to %2$s,Saved one account to %2$s
 Saved one original photo,Saved one original photo
@@ -2292,6 +2296,7 @@ Selected · checking model,Selected · checking model
 Selected · initialization failed,Selected · initialization failed
 Selected · initializing,Selected · initializing
 Selected · model required,Selected · model required
+Selected · paused,Selected · paused
 Selected · paused after service exit,Selected · paused after service exit
 Selected · ready,Selected · ready
 Selected · semantic filter off,Selected · semantic filter off
